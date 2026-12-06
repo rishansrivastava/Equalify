@@ -23,6 +23,24 @@
   .pb-safe { padding-bottom: env(safe-area-inset-bottom, 12px); }
   .pt-safe { padding-top:    env(safe-area-inset-top, 0px); }
 
+  /* keep sheets inside Android edge-to-edge safe areas & keyboard-resized viewport */
+  #ae-sheet, #su-sheet, #cg-sheet, #af-sheet {
+    max-height: calc(92dvh - env(safe-area-inset-top, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  body.keyboard-open #ae-sheet,
+  body.keyboard-open #su-sheet,
+  body.keyboard-open #cg-sheet,
+  body.keyboard-open #af-sheet {
+    max-height: calc(98dvh - env(safe-area-inset-top, 0px));
+  }
+  body.keyboard-open #ae-scroll,
+  body.keyboard-open #su-scroll,
+  body.keyboard-open #cg-scroll,
+  body.keyboard-open #af-scroll {
+    padding-bottom: 48px;
+  }
+
   /* ── Tab panel visibility ── */
   .tab-panel { display: none; }
   .tab-panel.active { display: flex; flex-direction: column; }

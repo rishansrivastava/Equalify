@@ -6,13 +6,91 @@ const TAB_MAP = {
   'tab-friends':  'nav-friends',
 };
 
-function switchTab(tabId) {
+let _currentTab = 'tab-home';
+const _tabHistory = ['tab-home'];
+
+function switchTab(tabId, opts = {}) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   const panel = document.getElementById(tabId);
   if (panel) { panel.classList.add('active'); panel.scrollTop = 0; }
   const navId = TAB_MAP[tabId];
   if (navId) document.getElementById(navId).classList.add('active');
+
+  _currentTab = tabId;
+  if (!opts.fromBack) {
+    if (tabId === 'tab-home') {
+      _tabHistory.length = 0;
+      _tabHistory.push('tab-home');
+    } else if (_tabHistory[_tabHistory.length - 1] !== tabId) {
+      _tabHistory.push(tabId);
+    }
+  }
+}
+
+function syncSafeLayoutOffsets() {
+  const header = document.getElementById('app-header');
+  const nav = document.getElementById('app-nav');
+  const main = document.getElementById('app-main');
+  if (!main) return;
+  if (header && header.offsetHeight > 0) {
+    main.style.paddingTop = `${header.offsetHeight}px`;
+  }
+  if (nav && nav.offsetHeight > 0) {
+    main.style.paddingBottom = `${nav.offsetHeight}px`;
+  }
+}
+
+function handleEqualifyBack() {
+  // 1. Close topmost open bottom sheet first (respecting z-index stack)
+  const sheetStack = [
+    { id: 'af-sheet', close: closeAddFriend },
+    { id: 'cg-sheet', close: closeCreateGroup },
+    { id: 'su-sheet', close: closeSettleUp },
+    { id: 'ae-sheet', close: closeAddExpense },
+  ];
+  for (const item of sheetStack) {
+    const el = document.getElementById(item.id);
+    if (el && el.classList.contains('open')) {
+      item.close();
+      return { handled: true, action: 'closed-sheet', target: item.id };
+    }
+  }
+
+  // 2. Blur focused field inside main view or clear active search query on current tab
+  const activeEl = document.activeElement;
+  if (activeEl && activeEl.tagName && ['INPUT', 'SELECT', 'TEXTAREA'].includes(activeEl.tagName)) {
+    activeEl.blur();
+    return { handled: true, action: 'blurred-input' };
+  }
+
+  const searchMap = {
+    'tab-groups': { id: 'group-search', fn: filterGroups },
+    'tab-activity': { id: 'activity-search', fn: filterActivity },
+    'tab-friends': { id: 'friend-search', fn: filterFriends },
+  };
+  const activeSearch = searchMap[_currentTab];
+  if (activeSearch) {
+    const inp = document.getElementById(activeSearch.id);
+    if (inp && inp.value.trim().length > 0) {
+      inp.value = '';
+      activeSearch.fn();
+      return { handled: true, action: 'cleared-search', target: activeSearch.id };
+    }
+  }
+
+  // 3. Navigate back across visited tabs until Home
+  if (_currentTab !== 'tab-home') {
+    if (_tabHistory.length > 1) {
+      _tabHistory.pop();
+    }
+    const prevTab = _tabHistory[_tabHistory.length - 1] || 'tab-home';
+    switchTab(prevTab, { fromBack: true });
+    return { handled: true, action: 'navigated-tab', tab: prevTab };
+  }
+
+  // 4. Already on Home with no overlay open -> allow OS exit
+  return { handled: false, action: 'exit' };
 }
 
 // ── Toast helper ──────────────────────────────────────────────────────────
@@ -231,6 +309,17 @@ function initEqualifyApp() {
 
   // date default
   document.getElementById('ae-date').value = new Date().toISOString().slice(0,10);
+
+  // Sync dynamic safe-area header/nav offsets
+  syncSafeLayoutOffsets();
+  window.addEventListener('resize', syncSafeLayoutOffsets);
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(syncSafeLayoutOffsets);
+    const hdr = document.getElementById('app-header');
+    const nav = document.getElementById('app-nav');
+    if (hdr) ro.observe(hdr);
+    if (nav) ro.observe(nav);
+  }
 
   // Restore persisted client-side ledger (or gracefully fall back to sample data)
   loadPersistedState();
@@ -2411,6 +2500,8 @@ Object.assign(window, {
   closeAddFriend,
   afUpdatePreview,
   afSaveFriend,
+  handleEqualifyBack,
+  syncSafeLayoutOffsets,
 });
 
 if (document.readyState === 'loading') {
