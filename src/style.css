@@ -215,3 +215,13 @@
     scrollbar-width: none;
   }
   #af-scroll::-webkit-scrollbar { display: none; }
+
+  @media print {
+    body > *:not(#print-report-area) {
+      display: none !important;
+    }
+    #print-report-area {
+      display: block !important;
+      position: static !important;
+    }
+  }

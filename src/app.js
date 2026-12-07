@@ -42,18 +42,31 @@ function syncSafeLayoutOffsets() {
 }
 
 function handleEqualifyBack() {
-  // 1. Close topmost open bottom sheet first (respecting z-index stack)
-  const sheetStack = [
-    { id: 'af-sheet', close: closeAddFriend },
-    { id: 'cg-sheet', close: closeCreateGroup },
-    { id: 'su-sheet', close: closeSettleUp },
-    { id: 'ae-sheet', close: closeAddExpense },
+  // 1. Close topmost open overlay/sheet in strict descending z-index order
+  const unifiedStack = [
+    { type: 'overlay', id: 'confirm-modal', close: () => window.closeConfirmDialog?.() },
+    { type: 'overlay', id: 'qr-modal', close: () => window.closeQrModal?.() },
+    { type: 'overlay', id: 'dp-overlay', close: () => window.closeDatePicker?.() },
+    { type: 'overlay', id: 'export-overlay', close: () => window.closeExportModal?.() },
+    { type: 'overlay', id: 'friend-sort-overlay', close: () => window.closeFriendSortModal?.() },
+    { type: 'sheet', id: 'af-sheet', close: closeAddFriend },
+    { type: 'overlay', id: 'help-overlay', close: () => window.closeHelpSupport?.() },
+    { type: 'sheet', id: 'cg-sheet', close: closeCreateGroup },
+    { type: 'sheet', id: 'su-sheet', close: closeSettleUp },
+    { type: 'sheet', id: 'ae-sheet', close: closeAddExpense },
+    { type: 'overlay', id: 'profile-overlay', close: () => window.closeProfileSettings?.() },
+    { type: 'overlay', id: 'notif-overlay', close: () => window.closeNotifications?.() },
+    { type: 'overlay', id: 'expense-detail-overlay', close: () => window.closeExpenseDetail?.() },
+    { type: 'overlay', id: 'friend-detail-overlay', close: () => window.closeFriendDetail?.() },
+    { type: 'overlay', id: 'group-detail-overlay', close: () => window.closeGroupDetail?.() },
   ];
-  for (const item of sheetStack) {
+  for (const item of unifiedStack) {
     const el = document.getElementById(item.id);
-    if (el && el.classList.contains('open')) {
+    if (!el) continue;
+    const isOpen = item.type === 'sheet' ? el.classList.contains('open') : !el.classList.contains('hidden');
+    if (isOpen) {
       item.close();
-      return { handled: true, action: 'closed-sheet', target: item.id };
+      return { handled: true, action: item.type === 'sheet' ? 'closed-sheet' : 'closed-overlay', target: item.id };
     }
   }
 
@@ -116,6 +129,10 @@ function filterGroups() {
   const cards = document.querySelectorAll('#groups-container .group-card');
   let visible = 0;
   cards.forEach(card => {
+    if (card.dataset.deleted === '1') {
+      card.style.display = 'none';
+      return;
+    }
     const status = card.dataset.status || '';
     const name   = (card.dataset.name || '').toLowerCase();
     const matchF = _groupFilter === 'all' || status === _groupFilter;
@@ -125,51 +142,165 @@ function filterGroups() {
   });
   const counter = document.getElementById('group-counter');
   if (counter) counter.textContent = `Showing ${visible} group${visible !== 1 ? 's' : ''}`;
+  const emptyEl = document.getElementById('groups-empty-state');
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', visible > 0);
+    emptyEl.classList.toggle('flex', visible === 0);
+  }
 }
 
-// ── Activity filter / search ──────────────────────────────────────────────
+// ── Activity filter / search / date range / sort ─────────────────────────
 let _activityFilter = 'all';
+let _activityDateFilter = { start: '', end: '', label: 'Nov 2026' };
+let _activitySort = 'newest';
+
 function setActivityFilter(btn, filter) {
   _activityFilter = filter;
   document.querySelectorAll('.activity-chip').forEach(b => b.classList.remove('active-chip'));
   btn.classList.add('active-chip');
   filterActivity();
 }
+
+function setActivityDateRange(start, end, label) {
+  _activityDateFilter = { start: start || '', end: end || '', label: label || 'All Dates' };
+  const btnText = document.getElementById('act-date-picker-label');
+  if (btnText) btnText.textContent = _activityDateFilter.label;
+  filterActivity();
+}
+
+function setActivitySort(sortKey) {
+  _activitySort = sortKey || 'newest';
+  const lbl = document.getElementById('act-sort-label');
+  const map = { newest: 'Newest first', oldest: 'Oldest first', 'amount-desc': 'Highest amount', 'amount-asc': 'Lowest amount' };
+  if (lbl) lbl.textContent = map[_activitySort] || 'Newest first';
+  applyActivitySortOrder();
+  filterActivity();
+}
+
+function applyActivitySortOrder() {
+  const feed = document.getElementById('activity-feed');
+  if (!feed) return;
+  const groups = [...feed.querySelectorAll('.activity-group')];
+  groups.forEach(grp => {
+    const heading = grp.firstElementChild;
+    const items = [...grp.querySelectorAll('.activity-item')];
+    items.sort((a, b) => {
+      const amtA = Math.abs(parseInt(a.dataset.amountPaise || '0', 10));
+      const amtB = Math.abs(parseInt(b.dataset.amountPaise || '0', 10));
+      const tsA = a.dataset.createdAt || a.dataset.date || '';
+      const tsB = b.dataset.createdAt || b.dataset.date || '';
+      if (_activitySort === 'amount-desc') return amtB - amtA;
+      if (_activitySort === 'amount-asc') return amtA - amtB;
+      if (_activitySort === 'oldest') return tsA.localeCompare(tsB);
+      return tsB.localeCompare(tsA);
+    });
+    items.forEach(item => grp.appendChild(item));
+    if (heading && grp.firstElementChild !== heading) grp.prepend(heading);
+  });
+  if (_activitySort === 'oldest') {
+    groups.sort((a, b) => (a.dataset.dateKey || '').localeCompare(b.dataset.dateKey || ''));
+  } else {
+    groups.sort((a, b) => (b.dataset.dateKey || '').localeCompare(a.dataset.dateKey || ''));
+  }
+  const footer = document.getElementById('act-footer-count')?.closest('div');
+  groups.forEach(g => feed.appendChild(g));
+  if (footer) feed.appendChild(footer);
+}
+
 function filterActivity() {
   const q = (document.getElementById('activity-search')?.value || '').trim().toLowerCase();
   const items = document.querySelectorAll('.activity-item');
   const groups = document.querySelectorAll('.activity-group');
+  const { start, end } = _activityDateFilter;
+  let visibleCount = 0;
   items.forEach(item => {
+    if (item.dataset.deleted === '1') {
+      item.style.display = 'none';
+      return;
+    }
     const type = item.dataset.type || '';
+    const itemDate = item.dataset.date || '';
     const matchF = _activityFilter === 'all' || type === _activityFilter;
     const matchQ = !q || item.innerText.toLowerCase().includes(q);
-    item.style.display = (matchF && matchQ) ? '' : 'none';
+    const matchD = (!start || !itemDate || itemDate >= start) && (!end || !itemDate || itemDate <= end);
+    const show = matchF && matchQ && matchD;
+    item.style.display = show ? '' : 'none';
+    if (show) visibleCount++;
   });
   groups.forEach(group => {
     const anyVisible = [...group.querySelectorAll('.activity-item')]
       .some(i => i.style.display !== 'none');
     group.style.display = anyVisible ? '' : 'none';
   });
+  const emptyEl = document.getElementById('activity-empty-state');
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', visibleCount > 0);
+    emptyEl.classList.toggle('flex', visibleCount === 0);
+  }
 }
 
-// ── Friend filter / search ────────────────────────────────────────────────
+// ── Friend filter / search / sort ─────────────────────────────────────────
 let _friendFilter = 'all';
+let _friendSort = 'balance-desc';
+
 function setFriendFilter(btn, filter) {
   _friendFilter = filter;
   document.querySelectorAll('.friend-chip').forEach(b => b.classList.remove('active-chip'));
   btn.classList.add('active-chip');
   filterFriends();
 }
+
+function setFriendSort(sortKey) {
+  _friendSort = sortKey || 'balance-desc';
+  const list = document.getElementById('friends-list');
+  const lbl = document.getElementById('friends-sort-label');
+  const labels = {
+    'balance-desc': 'Sorted by balance',
+    'owes-desc': 'Owes you highest',
+    'owe-desc': 'You owe highest',
+    'name-asc': 'Name A → Z',
+    'name-desc': 'Name Z → A',
+  };
+  if (lbl) lbl.textContent = labels[_friendSort] || 'Sorted by balance';
+  if (!list) return;
+  const cards = [...list.querySelectorAll('.friend-card')];
+  cards.sort((a, b) => {
+    const na = a.dataset.name || '';
+    const nb = b.dataset.name || '';
+    const ba = FRIEND_BALANCES[na] ?? 0;
+    const bb = FRIEND_BALANCES[nb] ?? 0;
+    if (_friendSort === 'name-asc') return na.localeCompare(nb);
+    if (_friendSort === 'name-desc') return nb.localeCompare(na);
+    if (_friendSort === 'owes-desc') return bb - ba;
+    if (_friendSort === 'owe-desc') return ba - bb;
+    return Math.abs(bb) - Math.abs(ba);
+  });
+  cards.forEach(c => list.appendChild(c));
+  filterFriends();
+}
+
 function filterFriends() {
   const q = (document.getElementById('friend-search')?.value || '').trim().toLowerCase();
   const cards = document.querySelectorAll('.friend-card');
+  let visibleCount = 0;
   cards.forEach(card => {
+    if (card.dataset.deleted === '1') {
+      card.style.display = 'none';
+      return;
+    }
     const cat  = card.dataset.category || '';
     const name = (card.dataset.name || '').toLowerCase();
     const matchF = _friendFilter === 'all' || cat === _friendFilter;
     const matchQ = !q || name.includes(q) || card.innerText.toLowerCase().includes(q);
-    card.style.display = (matchF && matchQ) ? '' : 'none';
+    const show = matchF && matchQ;
+    card.style.display = show ? '' : 'none';
+    if (show) visibleCount++;
   });
+  const emptyEl = document.getElementById('friends-empty-state');
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', visibleCount > 0);
+    emptyEl.classList.toggle('flex', visibleCount === 0);
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -228,12 +359,199 @@ const GROUP_LAST_NOTES = {};
 // avatar colours per person
 const AVATAR_COLORS = JSON.parse(JSON.stringify(DEFAULT_AVATAR_COLORS));
 
-// User-created persisted ledger entries (excludes initial static sample data)
+// Supported currencies (minor units = 1/100th; never summed across different currencies)
+const SUPPORTED_CURRENCIES = {
+  INR: { code: 'INR', symbol: '₹', locale: 'en-IN', name: 'Indian Rupee (₹)' },
+  USD: { code: 'USD', symbol: '$', locale: 'en-US', name: 'US Dollar ($)' },
+  EUR: { code: 'EUR', symbol: '€', locale: 'en-IE', name: 'Euro (€)' },
+  GBP: { code: 'GBP', symbol: '£', locale: 'en-GB', name: 'British Pound (£)' },
+  AED: { code: 'AED', symbol: 'د.إ', locale: 'en-AE', name: 'UAE Dirham (د.إ)' },
+};
+
+const DEFAULT_SETTINGS = {
+  defaultCurrency: 'INR',
+  displayLanguage: 'English (India)',
+  biometricLock: true,
+  remindersEnabled: true,
+  profileName: 'Kabir Mehta',
+  profileHandle: '@kabir.equalify',
+  profileUpi: 'kabir@okhdfcbank',
+  profileEmail: 'kabir.mehta@email.com',
+  profilePhone: '+91 98201 94820',
+  supportTickets: [],
+};
+
+// Built-in sample transaction details (allows opening, editing & deleting sample Activity items cleanly)
+const SAMPLE_TRANSACTIONS = [
+  {
+    id: 'sample_exp_toscano',
+    kind: 'expense',
+    name: 'Toscano Italian Bistro',
+    group: 'Goa Beach Villa',
+    category: '🍽️ Dining',
+    paidBy: 'You',
+    date: '2026-11-18',
+    timeLabel: '1:45 PM',
+    note: 'Dinner at Toscano with the villa crew',
+    currency: 'INR',
+    totalPaise: 480000,
+    splitMode: 'equally',
+    participants: [
+      { name: 'You', checked: true, shares: 1, computedPaise: 120000 },
+      { name: 'Aditya Verma', checked: true, shares: 1, computedPaise: 120000 },
+      { name: 'Priya Singh', checked: true, shares: 1, computedPaise: 120000 },
+      { name: 'Ananya Rao', checked: true, shares: 1, computedPaise: 120000 },
+    ],
+    mySharePaise: 120000,
+    othersOwedPaise: 360000,
+    createdAt: '2026-11-18T13:45:00.000Z',
+    isSample: true,
+  },
+  {
+    id: 'sample_exp_blinkit',
+    kind: 'expense',
+    name: 'Blinkit Quick Groceries',
+    group: 'Flat 402 Indiranagar',
+    category: '🛒 Groceries',
+    paidBy: 'Tanvi Kulkarni',
+    date: '2026-11-18',
+    timeLabel: '11:20 AM',
+    note: 'Morning breakfast & household staples',
+    currency: 'INR',
+    totalPaise: 192000,
+    splitMode: 'equally',
+    participants: [
+      { name: 'You', checked: true, shares: 1, computedPaise: 48000 },
+      { name: 'Tanvi Kulkarni', checked: true, shares: 1, computedPaise: 48000 },
+      { name: 'Rohan Sharma', checked: true, shares: 1, computedPaise: 48000 },
+      { name: 'Priya Singh', checked: true, shares: 1, computedPaise: 48000 },
+    ],
+    mySharePaise: 48000,
+    othersOwedPaise: 0,
+    createdAt: '2026-11-18T11:20:00.000Z',
+    isSample: true,
+  },
+  {
+    id: 'sample_stl_aditya',
+    kind: 'settlement',
+    friend: 'Aditya Verma',
+    amountPaise: 250000,
+    direction: 'they_paid',
+    method: 'upi',
+    methodLabel: 'GPay UPI',
+    date: '2026-11-17',
+    timeLabel: '6:15 PM',
+    note: 'Partial settlement for Goa villa stay',
+    group: 'Goa Beach Villa',
+    currency: 'INR',
+    createdAt: '2026-11-17T18:15:00.000Z',
+    isSample: true,
+  },
+  {
+    id: 'sample_exp_airtel',
+    kind: 'expense',
+    name: 'Airtel Fiber & Electricity',
+    group: 'Flat 402 Indiranagar',
+    category: '⚡ Utilities',
+    paidBy: 'You',
+    date: '2026-11-17',
+    timeLabel: '10:30 AM',
+    note: 'Monthly broadband + BESCOM bill split',
+    currency: 'INR',
+    totalPaise: 255000,
+    splitMode: 'equally',
+    participants: [
+      { name: 'You', checked: true, shares: 1, computedPaise: 85000 },
+      { name: 'Rohan Sharma', checked: true, shares: 1, computedPaise: 85000 },
+      { name: 'Tanvi Kulkarni', checked: true, shares: 1, computedPaise: 85000 },
+    ],
+    mySharePaise: 85000,
+    othersOwedPaise: 170000,
+    createdAt: '2026-11-17T10:30:00.000Z',
+    isSample: true,
+  },
+  {
+    id: 'sample_exp_manali',
+    kind: 'expense',
+    name: 'Tempo Traveler to Manali',
+    group: 'Manali Snow Trek',
+    category: '🚗 Travel',
+    paidBy: 'Rohan Sharma',
+    date: '2026-11-15',
+    timeLabel: '4:00 PM',
+    note: '5-way cab charter Chandigarh to Manali',
+    currency: 'INR',
+    totalPaise: 1600000,
+    splitMode: 'equally',
+    participants: [
+      { name: 'You', checked: true, shares: 1, computedPaise: 320000 },
+      { name: 'Rohan Sharma', checked: true, shares: 1, computedPaise: 320000 },
+      { name: 'Aditya Verma', checked: true, shares: 1, computedPaise: 320000 },
+      { name: 'Ananya Rao', checked: true, shares: 1, computedPaise: 320000 },
+      { name: 'Vikram Malhotra', checked: true, shares: 1, computedPaise: 320000 },
+    ],
+    mySharePaise: 320000,
+    othersOwedPaise: 0,
+    createdAt: '2026-11-15T16:00:00.000Z',
+    isSample: true,
+  },
+  {
+    id: 'sample_exp_meghana',
+    kind: 'expense',
+    name: 'Meghana Foods Biryani',
+    group: 'Office Lunch Crew',
+    category: '🍽️ Dining',
+    paidBy: 'You',
+    date: '2026-11-13',
+    timeLabel: '1:15 PM',
+    note: 'Team Friday lunch order',
+    currency: 'INR',
+    totalPaise: 296000,
+    splitMode: 'equally',
+    participants: [
+      { name: 'You', checked: true, shares: 1, computedPaise: 74000 },
+      { name: 'Vikram Malhotra', checked: true, shares: 1, computedPaise: 74000 },
+      { name: 'Ananya Rao', checked: true, shares: 1, computedPaise: 74000 },
+      { name: 'Karan Mehta', checked: true, shares: 1, computedPaise: 74000 },
+    ],
+    mySharePaise: 74000,
+    othersOwedPaise: 222000,
+    createdAt: '2026-11-13T13:15:00.000Z',
+    isSample: true,
+  },
+  {
+    id: 'sample_stl_rohan',
+    kind: 'settlement',
+    friend: 'Rohan Sharma',
+    amountPaise: 150000,
+    direction: 'i_paid',
+    method: 'upi',
+    methodLabel: 'PhonePe UPI',
+    date: '2026-11-10',
+    timeLabel: '8:40 PM',
+    note: 'Flat 402 October balance clear',
+    group: 'Flat 402 Indiranagar',
+    currency: 'INR',
+    createdAt: '2026-11-10T20:40:00.000Z',
+    isSample: true,
+  },
+];
+
+// User-created & edited persisted ledger entries (schema v1 compatible)
 const PERSISTED = {
   addedFriends: [],
   createdGroups: [],
   expenses: [],
   settlements: [],
+  deletedGroups: [],
+  editedGroups: {},
+  deletedFriends: [],
+  editedFriends: {},
+  deletedSampleTx: [],
+  editedSampleTx: {},
+  notifications: [],
+  readNotificationIds: [],
+  settings: { ...DEFAULT_SETTINGS },
 };
 
 function escHtml(str) {
@@ -254,40 +572,94 @@ function initials(name) {
 // ── Form state ─────────────────────────────────────────────────────────────
 let ae = {
   splitMode: 'equally',
+  currency: 'INR',
+  editingId: null,
   members:   [],       // [{name, checked, unequalPaise, shares}]
 };
 
-// ── Open / close ───────────────────────────────────────────────────────────
-function openAddExpense(defaultGroup) {
-  // reset form
-  document.getElementById('ae-amount').value = '';
-  document.getElementById('ae-amount').className =
-    document.getElementById('ae-amount').className.replace(/\bfilled\b|\bzero\b/g,'').trim() + ' zero';
-  document.getElementById('ae-name').value   = '';
-  document.getElementById('ae-note').value   = '';
-  if (defaultGroup && GROUP_MEMBERS[defaultGroup]) {
-    document.getElementById('ae-group').value = defaultGroup;
-  } else {
-    document.getElementById('ae-group').value = 'Goa Beach Villa';
-  }
-  document.getElementById('ae-cat').value    = '🍽️ Dining';
-  document.getElementById('ae-paidby').value = 'you';
-  document.getElementById('ae-date').value   = new Date().toISOString().slice(0,10);
+function aeSyncCurrencyUI() {
+  const cur = SUPPORTED_CURRENCIES[ae.currency] || SUPPORTED_CURRENCIES.INR;
+  const symEl = document.getElementById('ae-currency-symbol');
+  if (symEl) symEl.textContent = cur.symbol;
+  const selEl = document.getElementById('ae-currency');
+  if (selEl && selEl.value !== cur.code) selEl.value = cur.code;
+}
 
-  ae.splitMode = 'equally';
+function aeOnCurrencyChange() {
+  const selEl = document.getElementById('ae-currency');
+  ae.currency = SUPPORTED_CURRENCIES[selEl?.value]?.code || 'INR';
+  aeSyncCurrencyUI();
+  aeRecalcShares();
+  aeUpdateSummary();
+}
+
+// ── Open / close ───────────────────────────────────────────────────────────
+function openAddExpense(defaultGroup, editExp = null) {
+  ae.editingId = editExp ? editExp.id : null;
+  ae.currency = editExp ? (SUPPORTED_CURRENCIES[editExp.currency]?.code || 'INR') : (PERSISTED.settings?.defaultCurrency || 'INR');
+  aeSyncCurrencyUI();
+
+  const titleEl = document.getElementById('ae-sheet-title');
+  if (titleEl) titleEl.textContent = editExp ? 'Edit Expense' : 'Add Expense';
+  const saveLblEl = document.getElementById('ae-save-label');
+  if (saveLblEl) saveLblEl.textContent = editExp ? 'Save Changes' : 'Save Expense';
+
+  const amtEl = document.getElementById('ae-amount');
+  if (editExp) {
+    amtEl.value = (editExp.totalPaise / 100).toFixed(2);
+    amtEl.className = amtEl.className.replace(/\bfilled\b|\bzero\b/g, '').trim() + ' filled';
+  } else {
+    amtEl.value = '';
+    amtEl.className = amtEl.className.replace(/\bfilled\b|\bzero\b/g, '').trim() + ' zero';
+  }
+
+  document.getElementById('ae-name').value = editExp ? (editExp.name || '') : '';
+  document.getElementById('ae-note').value = editExp ? (editExp.note || '') : '';
+  const targetGroup = editExp ? editExp.group : defaultGroup;
+  if (targetGroup && GROUP_MEMBERS[targetGroup]) {
+    document.getElementById('ae-group').value = targetGroup;
+  } else {
+    const firstActiveGroup = Object.keys(GROUP_MEMBERS).find(g => g !== 'No Group') || 'No Group';
+    document.getElementById('ae-group').value = firstActiveGroup;
+  }
+  document.getElementById('ae-cat').value = editExp ? (editExp.category || '🍽️ Dining') : '🍽️ Dining';
+  document.getElementById('ae-paidby').value = editExp ? (editExp.paidBy === 'You' ? 'you' : editExp.paidBy) : 'you';
+  document.getElementById('ae-date').value = editExp ? (editExp.date || new Date().toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
+
+  ae.splitMode = editExp ? (editExp.splitMode || 'equally') : 'equally';
   document.querySelectorAll('.split-tab').forEach(t => t.classList.remove('active'));
-  document.getElementById('tab-equally').classList.add('active');
+  const activeTabBtn = document.getElementById(`tab-${ae.splitMode}`) || document.getElementById('tab-equally');
+  if (activeTabBtn) activeTabBtn.classList.add('active');
 
   aeOnGroupChange();   // builds participant list
+  if (editExp && Array.isArray(editExp.participants)) {
+    const byName = new Map(editExp.participants.map(p => [p.name, p]));
+    ae.members.forEach(m => {
+      const savedP = byName.get(m.name);
+      if (savedP) {
+        m.checked = !!savedP.checked;
+        m.shares = savedP.shares || 1;
+        m.unequalPaise = savedP.computedPaise || 0;
+        m.computedPaise = savedP.computedPaise || 0;
+      } else {
+        m.checked = false;
+        m.shares = 1;
+        m.unequalPaise = 0;
+        m.computedPaise = 0;
+      }
+    });
+    renderParticipants();
+    aeRecalcShares();
+  }
   aeUpdateSummary();
 
   document.getElementById('ae-backdrop').classList.add('open');
   document.getElementById('ae-sheet').classList.add('open');
-  // prevent body scroll
   document.body.style.overflow = 'hidden';
 }
 
 function closeAddExpense() {
+  ae.editingId = null;
   document.getElementById('ae-backdrop').classList.remove('open');
   document.getElementById('ae-sheet').classList.remove('open');
   document.body.style.overflow = '';
@@ -351,9 +723,15 @@ function aeSetAmount(n) {
   aeOnAmountChange();
 }
 
-// format paise → "₹1,234.56"
-function fmtPaise(p) {
-  return '₹' + (p / 100).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+// format minor units → "₹1,234.56" (default INR) or "$120.00" (foreign currency; never cross-summed)
+function fmtMoney(minorUnits, currencyCode = 'INR') {
+  const cur = SUPPORTED_CURRENCIES[currencyCode] || SUPPORTED_CURRENCIES.INR;
+  const val = (Number(minorUnits) || 0) / 100;
+  return cur.symbol + val.toLocaleString(cur.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtPaise(p, currencyCode = 'INR') {
+  return fmtMoney(p, currencyCode);
 }
 
 // ── Group change → rebuild participant list ────────────────────────────────
@@ -572,7 +950,7 @@ function aeRecalcShares() {
     if (ae.splitMode === 'equally') {
       const pct = n > 0 ? (100/n).toFixed(1) : '0';
       if (sub) sub.textContent = `1/${n} share (${pct}%)`;
-      if (amtEl) amtEl.textContent = fmtPaise(p);
+      if (amtEl) amtEl.textContent = fmtPaise(p, ae.currency);
       if (owesEl) {
         if (m.name === paidByName) {
           owesEl.textContent = 'Your share';
@@ -595,7 +973,7 @@ function aeRecalcShares() {
         const pct = totalSh > 0 ? ((m.shares / totalSh) * 100).toFixed(1) : '0';
         sub.textContent = `${m.shares} share${m.shares !== 1 ? 's' : ''} (${pct}%)`;
       }
-      if (amtEl) amtEl.textContent = fmtPaise(p);
+      if (amtEl) amtEl.textContent = fmtPaise(p, ae.currency);
     }
   });
 
@@ -606,7 +984,7 @@ function aeRecalcShares() {
   const text  = document.getElementById('ae-val-text');
   const amts  = document.getElementById('ae-val-amounts');
 
-  amts.textContent = fmtPaise(sumSplit) + ' / ' + fmtPaise(totalPaise);
+  amts.textContent = fmtPaise(sumSplit, ae.currency) + ' / ' + fmtPaise(totalPaise, ae.currency);
 
   if (ae.splitMode === 'equally' || ae.splitMode === 'shares') {
     // always balanced by construction
@@ -624,8 +1002,8 @@ function aeRecalcShares() {
       const diff = totalPaise - sumSplit;
       icon.textContent = 'error';
       text.textContent = diff > 0
-        ? `${fmtPaise(diff)} remaining to assign`
-        : `${fmtPaise(-diff)} over-assigned`;
+        ? `${fmtPaise(diff, ae.currency)} remaining to assign`
+        : `${fmtPaise(-diff, ae.currency)} over-assigned`;
     }
   }
 
@@ -637,6 +1015,8 @@ function aeRecalcShares() {
 // ── Impact summary ────────────────────────────────────────────────────────
 function aeUpdateSummary() {
   const totalPaise = aeGetAmountPaise();
+  const curCode    = ae.currency || 'INR';
+  const curSym     = (SUPPORTED_CURRENCIES[curCode] || SUPPORTED_CURRENCIES.INR).symbol;
   const paidByVal  = document.getElementById('ae-paidby').value;
   const paidByName = paidByVal === 'you' ? 'You' : paidByVal;
   const paidByYou  = paidByName === 'You';
@@ -647,11 +1027,11 @@ function aeUpdateSummary() {
     ? ae.members.filter(m => m.name !== 'You' && m.checked).reduce((s,m) => s+(m.computedPaise||0), 0)
     : myShareP; // when someone else paid, I owe that person my share
 
-  document.getElementById('ae-s-total').textContent   = fmtPaise(totalPaise);
-  document.getElementById('ae-s-myshare').textContent = fmtPaise(myShareP);
+  document.getElementById('ae-s-total').textContent   = fmtPaise(totalPaise, curCode);
+  document.getElementById('ae-s-myshare').textContent = fmtPaise(myShareP, curCode);
 
   const saveAmt = document.getElementById('ae-save-amt');
-  if (saveAmt) saveAmt.textContent = `• ₹${(totalPaise/100).toFixed(0)}`;
+  if (saveAmt) saveAmt.textContent = `• ${curSym}${(totalPaise/100).toFixed(0)}`;
 
   const impactLabel = document.getElementById('ae-impact-label');
   const impactBadge = document.getElementById('ae-impact-badge');
@@ -662,25 +1042,132 @@ function aeUpdateSummary() {
     impactLabel.textContent = 'Enter an amount to preview';
     impactBadge.classList.add('hidden');
     netLabel.textContent = 'Lent / Owed';
-    netAmt.textContent   = '₹0.00';
+    netAmt.textContent   = `${curSym}0.00`;
   } else if (paidByYou) {
     const lent = otherOwedP;
-    impactLabel.textContent = `You will receive ${fmtPaise(lent)}`;
-    impactBadge.textContent = `+${fmtPaise(lent)} owed`;
+    impactLabel.textContent = `You will receive ${fmtPaise(lent, curCode)}`;
+    impactBadge.textContent = `+${fmtPaise(lent, curCode)} owed`;
     impactBadge.classList.remove('hidden');
     netLabel.textContent = `Lent to ${ae.members.filter(m=>m.name!=='You'&&m.checked).length}`;
-    netAmt.textContent   = '+' + fmtPaise(lent);
+    netAmt.textContent   = '+' + fmtPaise(lent, curCode);
   } else {
-    impactLabel.textContent = `You owe ${paidByName} ${fmtPaise(myShareP)}`;
+    impactLabel.textContent = `You owe ${paidByName} ${fmtPaise(myShareP, curCode)}`;
     impactBadge.classList.add('hidden');
     netLabel.textContent = 'You owe';
-    netAmt.textContent   = '-' + fmtPaise(myShareP);
+    netAmt.textContent   = '-' + fmtPaise(myShareP, curCode);
   }
 }
 
-// ── Save expense → update live state ─────────────────────────────────────
+// ── Balance delta helper (strictly enforces non-mixing across currencies) ──
+function applyExpenseBalanceDelta(exp, multiplier = 1) {
+  if (!exp) return;
+  const curCode = exp.currency || 'INR';
+  if (curCode !== 'INR') {
+    // Non-INR expenses are never added into INR balances; they are tracked separately per currency
+    return;
+  }
+  const paidByYou = exp.paidBy === 'You';
+  const myShare = exp.mySharePaise || 0;
+  const others = (exp.participants || []).filter(m => m.name !== 'You' && m.checked);
+  const othersOwed = others.reduce((s, m) => s + (m.computedPaise || 0), 0);
+
+  if (paidByYou) {
+    others.forEach(m => {
+      if ((m.computedPaise || 0) > 0) {
+        FRIEND_BALANCES[m.name] = (FRIEND_BALANCES[m.name] || 0) + multiplier * m.computedPaise;
+      }
+    });
+  } else if (myShare > 0) {
+    FRIEND_BALANCES[exp.paidBy] = (FRIEND_BALANCES[exp.paidBy] || 0) - multiplier * myShare;
+  }
+
+  if (exp.group && exp.group !== 'No Group') {
+    const groupDelta = paidByYou ? othersOwed : -myShare;
+    GROUP_BALANCES[exp.group] = (GROUP_BALANCES[exp.group] || 0) + multiplier * groupDelta;
+  }
+}
+
+function removeTransactionDOM(txId) {
+  const actCard = document.querySelector(`.activity-item[data-tx-id="${CSS.escape(txId)}"], .activity-item[data-sample-id="${CSS.escape(txId)}"]`);
+  if (actCard) {
+    if (actCard.dataset.sampleId) {
+      actCard.dataset.deleted = '1';
+      actCard.style.display = 'none';
+    } else {
+      const grp = actCard.closest('.activity-group');
+      actCard.remove();
+      if (grp) {
+        const countEl = grp.querySelector('span.text-\\[11px\\].text-muted.font-medium');
+        const rem = grp.querySelectorAll('.activity-item:not([data-deleted="1"])').length;
+        if (rem === 0) grp.remove();
+        else if (countEl) countEl.textContent = `${rem} transaction${rem !== 1 ? 's' : ''}`;
+      }
+    }
+  }
+  const homeCard = document.querySelector(`#home-recent-activity [data-home-tx-id="${CSS.escape(txId)}"], #home-recent-activity [data-sample-id="${CSS.escape(txId)}"]`);
+  if (homeCard) {
+    if (homeCard.dataset.sampleId) homeCard.style.display = 'none';
+    else homeCard.remove();
+  }
+}
+
+function getAllTransactions() {
+  const deletedSample = new Set(PERSISTED.deletedSampleTx || []);
+  const samples = SAMPLE_TRANSACTIONS
+    .filter(tx => !deletedSample.has(tx.id))
+    .map(tx => (PERSISTED.editedSampleTx && PERSISTED.editedSampleTx[tx.id]) ? { ...PERSISTED.editedSampleTx[tx.id] } : { ...tx });
+  const customExp = PERSISTED.expenses.map(e => ({ ...e, kind: 'expense' }));
+  const customStl = PERSISTED.settlements.map(s => ({ ...s, kind: 'settlement' }));
+  return [...customExp, ...customStl, ...samples].sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
+}
+
+function getTransactionById(txId) {
+  return getAllTransactions().find(t => t.id === txId) || null;
+}
+
+// Compute non-INR balances grouped cleanly by currency code (never mixed with INR)
+function computeForeignCurrencySummary() {
+  const byCur = {};
+  getAllTransactions().forEach(tx => {
+    const code = tx.currency || 'INR';
+    if (code === 'INR') return;
+    if (!byCur[code]) {
+      byCur[code] = { code, totalSpend: 0, owedToMe: 0, iOwe: 0, netOwedToMe: 0, byFriend: {}, byGroup: {} };
+    }
+    const bucket = byCur[code];
+    if (tx.kind === 'expense') {
+      bucket.totalSpend += tx.totalPaise || 0;
+      const paidByYou = tx.paidBy === 'You';
+      if (paidByYou) {
+        (tx.participants || []).filter(p => p.checked && p.name !== 'You').forEach(p => {
+          bucket.byFriend[p.name] = (bucket.byFriend[p.name] || 0) + (p.computedPaise || 0);
+        });
+      } else if ((tx.mySharePaise || 0) > 0) {
+        bucket.byFriend[tx.paidBy] = (bucket.byFriend[tx.paidBy] || 0) - tx.mySharePaise;
+      }
+      if (tx.group && tx.group !== 'No Group') {
+        const gDelta = paidByYou ? (tx.othersOwedPaise || 0) : -(tx.mySharePaise || 0);
+        bucket.byGroup[tx.group] = (bucket.byGroup[tx.group] || 0) + gDelta;
+      }
+    }
+  });
+  Object.values(byCur).forEach(bucket => {
+    let o = 0; let i = 0;
+    Object.values(bucket.byFriend).forEach(v => {
+      if (v > 0) o += v;
+      else if (v < 0) i += Math.abs(v);
+    });
+    bucket.owedToMe = o;
+    bucket.iOwe = i;
+    bucket.netOwedToMe = o - i;
+  });
+  return byCur;
+}
+
+// ── Save expense (create or edit) → update live state ────────────────────
 function aeSaveExpense() {
   const totalPaise = aeGetAmountPaise();
+  const curCode = ae.currency || 'INR';
   if (totalPaise <= 0) { showToast('Please enter an amount'); return; }
 
   const checkedMembers = ae.members.filter(m => m.checked);
@@ -691,14 +1178,13 @@ function aeSaveExpense() {
   const cat    = document.getElementById('ae-cat').value;
   const paidByVal  = document.getElementById('ae-paidby').value;
   const paidByName = paidByVal === 'you' ? 'You' : paidByVal;
-  const paidByYou  = paidByName === 'You';
   const dateVal    = document.getElementById('ae-date').value || new Date().toISOString().slice(0,10);
   const note       = document.getElementById('ae-note').value.trim();
 
-  // validate split matches total in paise
+  // validate split matches total in integer minor units
   const sumSplit = ae.members.reduce((s,m) => s+(m.computedPaise||0), 0);
   if (sumSplit !== totalPaise) {
-    showToast(`Split is off by ₹${Math.abs((totalPaise-sumSplit)/100).toFixed(2)}`);
+    showToast(`Split is off by ${fmtPaise(Math.abs(totalPaise - sumSplit), curCode)}`);
     return;
   }
 
@@ -707,30 +1193,21 @@ function aeSaveExpense() {
   const others     = ae.members.filter(m => m.name !== 'You' && m.checked);
   const othersOwed = others.reduce((s,m) => s+(m.computedPaise||0), 0);
 
-  // ── Update per-friend balances (integer paise) & reconcile global totals ──
-  if (paidByYou) {
-    others.forEach(m => {
-      if (m.computedPaise > 0) {
-        FRIEND_BALANCES[m.name] = (FRIEND_BALANCES[m.name] || 0) + m.computedPaise;
-      }
-    });
-  } else if (myShare > 0) {
-    FRIEND_BALANCES[paidByName] = (FRIEND_BALANCES[paidByName] || 0) - myShare;
-  }
-  recalculateGlobalTotals();
-
-  // ── Update group balance & last note ────────────────────────────────────
-  if (group && group !== 'No Group') {
-    const groupDelta = paidByYou ? othersOwed : -myShare;
-    GROUP_BALANCES[group] = (GROUP_BALANCES[group] || 0) + groupDelta;
-    GROUP_LAST_NOTES[group] = name;
+  const editingId = ae.editingId;
+  let oldExp = null;
+  if (editingId) {
+    oldExp = getTransactionById(editingId);
+    if (oldExp && oldExp.kind === 'expense') {
+      applyExpenseBalanceDelta(oldExp, -1);
+      removeTransactionDOM(editingId);
+    }
   }
 
   const now = new Date();
-  const timeLabel = now.toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true});
+  const timeLabel = oldExp ? oldExp.timeLabel : now.toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true});
 
   const expenseRecord = {
-    id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    id: editingId || ('exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
     name,
     group,
     category: cat,
@@ -738,6 +1215,7 @@ function aeSaveExpense() {
     date: dateVal,
     timeLabel,
     note,
+    currency: curCode,
     totalPaise,
     splitMode: ae.splitMode,
     participants: ae.members.map(m => ({
@@ -748,10 +1226,28 @@ function aeSaveExpense() {
     })),
     mySharePaise: myShare,
     othersOwedPaise: othersOwed,
-    createdAt: now.toISOString(),
+    createdAt: oldExp ? (oldExp.createdAt || now.toISOString()) : now.toISOString(),
   };
 
-  PERSISTED.expenses.push(expenseRecord);
+  if (oldExp && oldExp.isSample) {
+    if (!PERSISTED.deletedSampleTx.includes(oldExp.id)) PERSISTED.deletedSampleTx.push(oldExp.id);
+    expenseRecord.id = 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    delete expenseRecord.isSample;
+    PERSISTED.expenses.push(expenseRecord);
+  } else if (editingId) {
+    const idx = PERSISTED.expenses.findIndex(e => e.id === editingId);
+    if (idx >= 0) PERSISTED.expenses[idx] = expenseRecord;
+    else PERSISTED.expenses.push(expenseRecord);
+  } else {
+    PERSISTED.expenses.push(expenseRecord);
+  }
+
+  applyExpenseBalanceDelta(expenseRecord, +1);
+  if (group && group !== 'No Group' && curCode === 'INR') {
+    GROUP_LAST_NOTES[group] = name;
+  }
+  recalculateGlobalTotals();
+
   renderExpenseDOM(expenseRecord);
   syncAllFriendCardsUI();
   syncAllGroupCardsUI();
@@ -759,10 +1255,56 @@ function aeSaveExpense() {
   savePersistedState();
 
   closeAddExpense();
-  showToast(`"${name}" saved — ${fmtPaise(totalPaise)} split ${checkedMembers.length} ways`);
+  showToast(`"${name}" ${editingId ? 'updated' : 'saved'} — ${fmtPaise(totalPaise, curCode)} split ${checkedMembers.length} ways`);
+  window._EQ_refreshOpenViews?.(expenseRecord.id);
 
-  // switch to Activity to show the new item
-  setTimeout(() => switchTab('tab-activity'), 500);
+  if (!editingId) {
+    setTimeout(() => switchTab('tab-activity'), 450);
+  }
+}
+
+function openEditExpense(txId) {
+  const tx = getTransactionById(txId);
+  if (!tx || tx.kind !== 'expense') {
+    showToast('Only expenses can be edited directly');
+    return;
+  }
+  openAddExpense(tx.group, tx);
+}
+
+function deleteTransaction(txId) {
+  const tx = getTransactionById(txId);
+  if (!tx) return false;
+  if (tx.kind === 'expense') {
+    applyExpenseBalanceDelta(tx, -1);
+    if (tx.isSample) {
+      if (!PERSISTED.deletedSampleTx.includes(tx.id)) PERSISTED.deletedSampleTx.push(tx.id);
+    } else {
+      PERSISTED.expenses = PERSISTED.expenses.filter(e => e.id !== tx.id);
+    }
+  } else if (tx.kind === 'settlement') {
+    if ((tx.currency || 'INR') === 'INR') {
+      const iPaid = tx.direction === 'i_paid';
+      FRIEND_BALANCES[tx.friend] = (FRIEND_BALANCES[tx.friend] || 0) + (iPaid ? -tx.amountPaise : tx.amountPaise);
+      if (tx.group && GROUP_BALANCES[tx.group] !== undefined) {
+        GROUP_BALANCES[tx.group] += (iPaid ? -tx.amountPaise : tx.amountPaise);
+      }
+    }
+    if (tx.isSample) {
+      if (!PERSISTED.deletedSampleTx.includes(tx.id)) PERSISTED.deletedSampleTx.push(tx.id);
+    } else {
+      PERSISTED.settlements = PERSISTED.settlements.filter(s => s.id !== tx.id);
+    }
+  }
+  removeTransactionDOM(tx.id);
+  recalculateGlobalTotals();
+  syncAllFriendCardsUI();
+  syncAllGroupCardsUI();
+  syncGlobalBalanceUIs();
+  savePersistedState();
+  showToast(`"${tx.name || ('Settlement · ' + tx.friend)}" deleted`);
+  window._EQ_refreshOpenViews?.();
+  return true;
 }
 
 // ════════════════════════════════════════════
@@ -1086,16 +1628,40 @@ const CG_SAMPLE_FRIENDS = [
   { name: 'Neha Joshi', subtitle: 'Pune Road Trip' },
 ];
 
-function openCreateGroup() {
-  // Reset form inputs
-  const nameInput = document.getElementById('cg-name');
-  if (nameInput) nameInput.value = '';
-  const descInput = document.getElementById('cg-desc');
-  if (descInput) descInput.value = '';
+let cgEditingGroup = null;
 
-  // Reset type to 'trip'
-  const tripRadio = document.querySelector('input[name="cg-type"][value="trip"]');
-  if (tripRadio) tripRadio.checked = true;
+function openCreateGroup(editGroupName = null) {
+  cgEditingGroup = editGroupName || null;
+  const titleEl = document.getElementById('cg-sheet-title');
+  const subEl = document.getElementById('cg-sheet-sub');
+  const saveLblEl = document.getElementById('cg-save-label');
+
+  const nameInput = document.getElementById('cg-name');
+  const descInput = document.getElementById('cg-desc');
+
+  let preselectedMembers = null;
+  if (cgEditingGroup) {
+    const canon = canonicalGroupKey(cgEditingGroup);
+    const meta = (PERSISTED.editedGroups && PERSISTED.editedGroups[canon])
+      || PERSISTED.createdGroups.find(g => g.name === canon)
+      || { name: canon, desc: GROUP_LAST_NOTES[canon] || '', typeKey: 'trip' };
+    if (titleEl) titleEl.textContent = 'Edit Group';
+    if (subEl) subEl.textContent = 'Update circle name, members & details';
+    if (saveLblEl) saveLblEl.textContent = 'Save Group';
+    if (nameInput) nameInput.value = meta.name || canon;
+    if (descInput) descInput.value = meta.desc || '';
+    const typeRadio = document.querySelector(`input[name="cg-type"][value="${meta.typeKey || 'trip'}"]`);
+    if (typeRadio) typeRadio.checked = true;
+    preselectedMembers = GROUP_MEMBERS[canon] || ['You'];
+  } else {
+    if (titleEl) titleEl.textContent = 'Create Group';
+    if (subEl) subEl.textContent = 'Split expenses easily with friends';
+    if (saveLblEl) saveLblEl.textContent = 'Create Group';
+    if (nameInput) nameInput.value = '';
+    if (descInput) descInput.value = '';
+    const tripRadio = document.querySelector('input[name="cg-type"][value="trip"]');
+    if (tripRadio) tripRadio.checked = true;
+  }
 
   // Reset validation banner
   const valMsg = document.getElementById('cg-validation-msg');
@@ -1105,7 +1671,7 @@ function openCreateGroup() {
   }
 
   // Render member selector
-  cgRenderMembersList();
+  cgRenderMembersList(preselectedMembers);
 
   // Update live preview
   cgUpdatePreview();
@@ -1115,22 +1681,23 @@ function openCreateGroup() {
   document.getElementById('cg-backdrop').classList.add('open');
   document.getElementById('cg-sheet').classList.add('open');
 
-  // Focus name input
   setTimeout(() => {
     if (nameInput) nameInput.focus();
   }, 250);
 }
 
 function closeCreateGroup() {
+  cgEditingGroup = null;
   document.getElementById('cg-backdrop').classList.remove('open');
   document.getElementById('cg-sheet').classList.remove('open');
   document.body.style.overflow = '';
 }
 
-function cgRenderMembersList() {
+function cgRenderMembersList(preselected = null) {
   const container = document.getElementById('cg-members-list');
   if (!container) return;
   container.innerHTML = '';
+  const selectedSet = Array.isArray(preselected) ? new Set(preselected) : null;
 
   // 1. Current user (You) - always included, locked/disabled
   const youRow = document.createElement('label');
@@ -1154,9 +1721,20 @@ function cgRenderMembersList() {
     </div>`;
   container.appendChild(youRow);
 
-  // 2. Sample friends
-  CG_SAMPLE_FRIENDS.forEach((f, idx) => {
-    const isChecked = idx === 0; // Aditya checked by default to meet >=2 members
+  // Include all active friends (both sample + added, excluding deleted)
+  const deletedSet = new Set(PERSISTED.deletedFriends || []);
+  const allCandidates = [...CG_SAMPLE_FRIENDS];
+  Object.keys(FRIEND_BALANCES).forEach(fname => {
+    if (fname === 'You' || deletedSet.has(fname)) return;
+    if (!allCandidates.some(c => c.name === fname)) {
+      allCandidates.push({ name: fname, subtitle: 'Friend · Local' });
+    }
+  });
+
+  // 2. Friend rows
+  allCandidates.forEach((f, idx) => {
+    if (deletedSet.has(f.name)) return;
+    const isChecked = selectedSet ? selectedSet.has(f.name) : (idx === 0);
     const row = document.createElement('label');
     row.className = 'cg-member-row flex items-center justify-between py-2.5 cursor-pointer select-none active:bg-surface-low/50 rounded-xl px-1 -mx-1 transition-colors';
     const pair = AVATAR_COLORS[f.name] || ['#20B89A', '#fff'];
@@ -1166,12 +1744,12 @@ function cgRenderMembersList() {
       <div class="flex items-center gap-3 min-w-0">
         <div class="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style="background:${pair[0]};color:${pair[1]}">${inits}</div>
         <div class="flex flex-col min-w-0">
-          <span class="text-sm font-bold text-navy truncate">${f.name}</span>
-          <span class="text-[11px] text-muted truncate">${f.subtitle}</span>
+          <span class="text-sm font-bold text-navy truncate">${escHtml(f.name)}</span>
+          <span class="text-[11px] text-muted truncate">${escHtml(f.subtitle)}</span>
         </div>
       </div>
       <div class="relative flex items-center justify-center">
-        <input type="checkbox" value="${f.name}" ${isChecked ? 'checked' : ''} class="sr-only cg-member-cb" onchange="cgOnMemberToggle()">
+        <input type="checkbox" value="${escHtml(f.name)}" ${isChecked ? 'checked' : ''} class="sr-only cg-member-cb" onchange="cgOnMemberToggle()">
         <div class="w-5 h-5 rounded-md border-2 border-black/20 bg-card flex items-center justify-center transition-colors cg-check-box">
           <span class="material-symbols-outlined text-[15px] text-white hidden">check</span>
         </div>
@@ -1308,9 +1886,11 @@ function cgSaveGroup() {
     return;
   }
 
-  // 1. Validate unique name (case-insensitive check across all existing groups)
+  const oldKey = cgEditingGroup ? canonicalGroupKey(cgEditingGroup) : null;
+
+  // Validate unique name (allowing keeping same name when editing)
   const existingGroup = Object.keys(GROUP_MEMBERS).find(k => k.toLowerCase() === groupName.toLowerCase());
-  if (existingGroup) {
+  if (existingGroup && (!oldKey || existingGroup.toLowerCase() !== oldKey.toLowerCase())) {
     if (valMsg && valText) {
       valText.textContent = 'A group with this name already exists';
       valMsg.classList.remove('hidden');
@@ -1321,7 +1901,6 @@ function cgSaveGroup() {
     return;
   }
 
-  // Validate minimum members (You + at least 1 other friend)
   if (selectedMembers.length < 2) {
     if (valMsg && valText) {
       valText.textContent = 'Please select at least 1 other friend (minimum 2 members)';
@@ -1333,6 +1912,45 @@ function cgSaveGroup() {
   }
 
   const typeKey = document.querySelector('input[name="cg-type"]:checked')?.value || 'trip';
+
+  if (oldKey) {
+    const oldBal = GROUP_BALANCES[oldKey] ?? 0;
+    const oldNote = GROUP_LAST_NOTES[oldKey];
+    if (oldKey !== groupName) {
+      delete GROUP_MEMBERS[oldKey];
+      delete GROUP_BALANCES[oldKey];
+      if (oldNote) { delete GROUP_LAST_NOTES[oldKey]; GROUP_LAST_NOTES[groupName] = oldNote; }
+      PERSISTED.expenses.forEach(e => { if (e.group === oldKey) e.group = groupName; });
+      PERSISTED.settlements.forEach(s => { if (s.group === oldKey) s.group = groupName; });
+    }
+    GROUP_MEMBERS[groupName] = selectedMembers.slice();
+    GROUP_BALANCES[groupName] = oldBal;
+    if (desc) GROUP_LAST_NOTES[groupName] = desc;
+
+    const createdIdx = PERSISTED.createdGroups.findIndex(g => g.name === oldKey);
+    if (createdIdx >= 0) {
+      PERSISTED.createdGroups[createdIdx] = {
+        ...PERSISTED.createdGroups[createdIdx],
+        name: groupName,
+        desc,
+        typeKey,
+        members: selectedMembers.slice(),
+      };
+    } else {
+      PERSISTED.editedGroups[oldKey] = { origName: oldKey, name: groupName, desc, typeKey, members: selectedMembers.slice() };
+    }
+
+    // Update existing group DOM card & Home circle row & #ae-group option
+    applyGroupMetaToDOM(oldKey, groupName, selectedMembers, desc);
+    syncAllGroupCardsUI();
+    syncGlobalBalanceUIs();
+    savePersistedState();
+    closeCreateGroup();
+    showToast(`Group "${groupName}" updated`);
+    window._EQ_refreshOpenViews?.(groupName);
+    return;
+  }
+
   const groupRecord = {
     name: groupName,
     desc: desc || '',
@@ -1342,7 +1960,6 @@ function cgSaveGroup() {
     createdAt: new Date().toISOString(),
   };
 
-  // Update shared state
   GROUP_MEMBERS[groupName] = groupRecord.members.slice();
   GROUP_BALANCES[groupName] = 0;
   PERSISTED.createdGroups.push(groupRecord);
@@ -1352,12 +1969,76 @@ function cgSaveGroup() {
   syncGlobalBalanceUIs();
   savePersistedState();
 
-  // Close sheet & show toast notification
   closeCreateGroup();
   showToast(`Group "${groupName}" created with ${selectedMembers.length} members!`);
-
-  // Switch to Groups tab to showcase the new circle
   setTimeout(() => switchTab('tab-groups'), 400);
+}
+
+function applyGroupMetaToDOM(oldName, newName, members, desc) {
+  document.querySelectorAll('#groups-container .group-card').forEach(card => {
+    if (canonicalGroupKey(card.dataset.name) === oldName) {
+      card.dataset.name = newName;
+      const title = card.querySelector('h2');
+      if (title) title.textContent = newName;
+      const countMeta = card.querySelector('.flex.items-center.gap-0\\.5');
+      if (countMeta) countMeta.innerHTML = `<span class="material-symbols-outlined text-[13px]">group</span>${members.length}`;
+      const descSpan = card.querySelector('.bg-surface-low\\/60 .truncate');
+      if (descSpan && desc) descSpan.textContent = desc;
+    }
+  });
+  document.querySelectorAll('#home-active-circles .home-circle-row').forEach(row => {
+    if (canonicalGroupKey(row.dataset.groupKey) === oldName) {
+      row.dataset.groupKey = newName;
+      const title = row.querySelector('span.text-xs.font-bold');
+      if (title) title.textContent = newName;
+      const sub = row.querySelector('span.text-\\[11px\\].text-muted');
+      if (sub) sub.textContent = `${members.length} members · Updated`;
+    }
+  });
+  const aeSelect = document.getElementById('ae-group');
+  if (aeSelect) {
+    const opt = [...aeSelect.options].find(o => o.value === oldName || canonicalGroupKey(o.value) === oldName);
+    if (opt) { opt.value = newName; opt.textContent = newName; }
+  }
+}
+
+function openEditGroup(groupName) {
+  openCreateGroup(groupName);
+}
+
+function deleteGroup(groupName) {
+  const canon = canonicalGroupKey(groupName);
+  delete GROUP_MEMBERS[canon];
+  delete GROUP_BALANCES[canon];
+  delete GROUP_LAST_NOTES[canon];
+  if (PERSISTED.editedGroups) delete PERSISTED.editedGroups[canon];
+
+  const wasCreated = PERSISTED.createdGroups.some(g => g.name === canon);
+  if (wasCreated) {
+    PERSISTED.createdGroups = PERSISTED.createdGroups.filter(g => g.name !== canon);
+  } else if (!PERSISTED.deletedGroups.includes(canon)) {
+    PERSISTED.deletedGroups.push(canon);
+  }
+
+  document.querySelectorAll('#groups-container .group-card').forEach(card => {
+    if (canonicalGroupKey(card.dataset.name) === canon) {
+      if (card.dataset.createdGroup === '1') card.remove();
+      else { card.dataset.deleted = '1'; card.style.display = 'none'; }
+    }
+  });
+  document.querySelectorAll('#home-active-circles .home-circle-row').forEach(row => {
+    if (canonicalGroupKey(row.dataset.groupKey) === canon) row.style.display = 'none';
+  });
+  const aeSelect = document.getElementById('ae-group');
+  if (aeSelect) {
+    [...aeSelect.options].forEach(o => { if (canonicalGroupKey(o.value) === canon) o.remove(); });
+  }
+
+  syncAllGroupCardsUI();
+  syncGlobalBalanceUIs();
+  savePersistedState();
+  showToast(`Group "${canon}" removed`);
+  return true;
 }
 
 // ════════════════════════════════════════════
@@ -1376,12 +2057,34 @@ const AF_PALETTES = [
 ];
 
 let afSelectedColorIdx = 0;
+let afEditingFriend = null;
 
-function openAddFriend() {
+function openAddFriend(editFriendName = null) {
+  afEditingFriend = editFriendName || null;
+  const titleEl = document.getElementById('af-sheet-title');
+  const saveLblEl = document.getElementById('af-save-label');
   const nameInput = document.getElementById('af-name');
-  if (nameInput) nameInput.value = '';
   const contactInput = document.getElementById('af-contact');
-  if (contactInput) contactInput.value = '';
+
+  if (afEditingFriend) {
+    if (titleEl) titleEl.textContent = 'Edit Friend';
+    if (saveLblEl) saveLblEl.textContent = 'Save Friend';
+    const existing = PERSISTED.addedFriends.find(f => f.name === afEditingFriend)
+      || (PERSISTED.editedFriends && PERSISTED.editedFriends[afEditingFriend]);
+    if (nameInput) nameInput.value = existing?.name || afEditingFriend;
+    const card = [...document.querySelectorAll('#friends-list .friend-card')].find(c => c.dataset.name === afEditingFriend);
+    const cardSub = card?.querySelector('p')?.textContent || '';
+    if (contactInput) contactInput.value = existing?.contact ?? cardSub;
+    const pair = AVATAR_COLORS[afEditingFriend];
+    const foundIdx = pair ? AF_PALETTES.findIndex(p => p[0].toLowerCase() === pair[0].toLowerCase()) : 0;
+    afSelectedColorIdx = foundIdx >= 0 ? foundIdx : 0;
+  } else {
+    if (titleEl) titleEl.textContent = 'Add Friend';
+    if (saveLblEl) saveLblEl.textContent = 'Add Friend';
+    if (nameInput) nameInput.value = '';
+    if (contactInput) contactInput.value = '';
+    afSelectedColorIdx = 0;
+  }
 
   const valMsg = document.getElementById('af-validation-msg');
   if (valMsg) {
@@ -1389,7 +2092,6 @@ function openAddFriend() {
     valMsg.classList.add('hidden');
   }
 
-  afSelectedColorIdx = 0;
   afRenderColorOptions();
   afUpdatePreview();
 
@@ -1403,6 +2105,7 @@ function openAddFriend() {
 }
 
 function closeAddFriend() {
+  afEditingFriend = null;
   document.getElementById('af-backdrop').classList.remove('open');
   document.getElementById('af-sheet').classList.remove('open');
   document.body.style.overflow = '';
@@ -1472,7 +2175,6 @@ function afSaveFriend() {
   const valMsg = document.getElementById('af-validation-msg');
   const valText = document.getElementById('af-validation-text');
 
-  // Validate presence
   if (!name) {
     if (valMsg && valText) {
       valText.textContent = "Please enter your friend's name";
@@ -1484,9 +2186,8 @@ function afSaveFriend() {
     return;
   }
 
-  // Validate duplicate
   const lowerName = name.toLowerCase();
-  if (lowerName === 'you' || lowerName === 'karan mehta') {
+  if (lowerName === 'you' || lowerName === 'kabir mehta') {
     if (valMsg && valText) {
       valText.textContent = 'Cannot add yourself as a new friend';
       valMsg.classList.remove('hidden');
@@ -1497,8 +2198,9 @@ function afSaveFriend() {
     return;
   }
 
+  const oldName = afEditingFriend;
   const existingFriend = Object.keys(FRIEND_BALANCES).find(k => k.toLowerCase() === lowerName);
-  if (existingFriend) {
+  if (existingFriend && (!oldName || existingFriend.toLowerCase() !== oldName.toLowerCase())) {
     if (valMsg && valText) {
       valText.textContent = `"${name}" is already in your friends list`;
       valMsg.classList.remove('hidden');
@@ -1509,9 +2211,42 @@ function afSaveFriend() {
     return;
   }
 
-  // Assign initials and avatar color
-  const inits = initials(name);
   const colorPair = AF_PALETTES[afSelectedColorIdx] || AF_PALETTES[0];
+
+  if (oldName) {
+    const oldBal = FRIEND_BALANCES[oldName] ?? 0;
+    if (oldName !== name) {
+      delete FRIEND_BALANCES[oldName];
+      delete AVATAR_COLORS[oldName];
+      Object.values(GROUP_MEMBERS).forEach(arr => {
+        const idx = arr.indexOf(oldName);
+        if (idx >= 0) arr[idx] = name;
+      });
+    }
+    FRIEND_BALANCES[name] = oldBal;
+    AVATAR_COLORS[name] = [colorPair[0], colorPair[1]];
+
+    const addedIdx = PERSISTED.addedFriends.findIndex(f => f.name === oldName);
+    if (addedIdx >= 0) {
+      PERSISTED.addedFriends[addedIdx] = { ...PERSISTED.addedFriends[addedIdx], name, contact, colorPair: [...colorPair] };
+    } else {
+      PERSISTED.editedFriends[oldName] = { origName: oldName, name, contact, colorPair: [...colorPair] };
+    }
+
+    const cgFriend = CG_SAMPLE_FRIENDS.find(f => f.name === oldName);
+    if (cgFriend) { cgFriend.name = name; if (contact) cgFriend.subtitle = contact; }
+
+    applyFriendMetaToDOM(oldName, name, contact, colorPair);
+    syncPayerDropdown();
+    syncAllFriendCardsUI();
+    syncGlobalBalanceUIs();
+    savePersistedState();
+    closeAddFriend();
+    showToast(`Updated "${name}"`);
+    window._EQ_refreshOpenViews?.(name);
+    return;
+  }
+
   const friendRecord = {
     name,
     contact,
@@ -1522,7 +2257,6 @@ function afSaveFriend() {
   AVATAR_COLORS[name] = [colorPair[0], colorPair[1]];
   FRIEND_BALANCES[name] = 0;
 
-  // Add to sample friends array so available in Create Group member selector
   if (!CG_SAMPLE_FRIENDS.some(f => f.name.toLowerCase() === lowerName)) {
     CG_SAMPLE_FRIENDS.unshift({
       name,
@@ -1530,7 +2264,6 @@ function afSaveFriend() {
     });
   }
 
-  // Add to 'No Group' participants in GROUP_MEMBERS
   if (GROUP_MEMBERS['No Group'] && !GROUP_MEMBERS['No Group'].includes(name)) {
     GROUP_MEMBERS['No Group'].push(name);
   }
@@ -1544,9 +2277,60 @@ function afSaveFriend() {
 
   closeAddFriend();
   showToast(`"${name}" added to Friends!`);
-
-  // Switch to Friends tab so user immediately sees their new friend
   setTimeout(() => switchTab('tab-friends'), 400);
+}
+
+function applyFriendMetaToDOM(oldName, newName, contact, colorPair) {
+  const card = [...document.querySelectorAll('#friends-list .friend-card')].find(c => c.dataset.name === oldName);
+  if (card) {
+    card.dataset.name = newName;
+    const h3 = card.querySelector('h3');
+    if (h3) h3.textContent = newName;
+    const sub = card.querySelector('p');
+    if (sub && contact) sub.textContent = contact;
+    const av = card.querySelector('.rounded-full');
+    if (av) {
+      av.textContent = initials(newName);
+      av.style.backgroundColor = colorPair[0];
+      av.style.color = colorPair[1];
+    }
+  }
+}
+
+function openEditFriend(friendName) {
+  openAddFriend(friendName);
+}
+
+function deleteFriend(friendName) {
+  delete FRIEND_BALANCES[friendName];
+  delete AVATAR_COLORS[friendName];
+  if (PERSISTED.editedFriends) delete PERSISTED.editedFriends[friendName];
+
+  const wasAdded = PERSISTED.addedFriends.some(f => f.name === friendName);
+  if (wasAdded) {
+    PERSISTED.addedFriends = PERSISTED.addedFriends.filter(f => f.name !== friendName);
+  } else if (!PERSISTED.deletedFriends.includes(friendName)) {
+    PERSISTED.deletedFriends.push(friendName);
+  }
+
+  Object.keys(GROUP_MEMBERS).forEach(g => {
+    GROUP_MEMBERS[g] = (GROUP_MEMBERS[g] || []).filter(m => m !== friendName);
+  });
+
+  document.querySelectorAll('#friends-list .friend-card').forEach(card => {
+    if (card.dataset.name === friendName) {
+      if (wasAdded) card.remove();
+      else { card.dataset.deleted = '1'; card.style.display = 'none'; }
+    }
+  });
+
+  recalculateGlobalTotals();
+  syncPayerDropdown();
+  syncAllFriendCardsUI();
+  syncGlobalBalanceUIs();
+  savePersistedState();
+  showToast(`Removed ${friendName}`);
+  return true;
 }
 
 // ════════════════════════════════════════════
@@ -1776,6 +2560,7 @@ function getOrCreateActivityDateGroup(dateStr) {
     groupEl = document.createElement('div');
     groupEl.className = 'activity-group flex flex-col gap-2.5';
     groupEl.setAttribute('data-date-group', groupKey);
+    groupEl.setAttribute('data-date-key', dateStr || new Date().toISOString().slice(0, 10));
     groupEl.innerHTML = `
       <div class="flex items-center justify-between px-1">
         <h2 class="text-[11px] font-bold uppercase tracking-wider text-muted">${escHtml(titleTxt)}</h2>
@@ -1797,6 +2582,7 @@ function incrementActivityDateGroupCount(groupEl) {
 }
 
 function renderExpenseDOM(exp) {
+  const curCode = exp.currency || 'INR';
   const paidByYou = exp.paidBy === 'You';
   const catIcon = {
     '🍽️ Dining':'restaurant','🚗 Travel':'airport_shuttle',
@@ -1805,10 +2591,11 @@ function renderExpenseDOM(exp) {
   };
   const icon = catIcon[exp.category] || 'receipt';
   const isPositive = paidByYou;
-  const displayAmt = isPositive ? '+' + fmtPaise(exp.othersOwedPaise || 0) : '-' + fmtPaise(exp.mySharePaise || 0);
+  const displayAmt = isPositive ? '+' + fmtPaise(exp.othersOwedPaise || 0, curCode) : '-' + fmtPaise(exp.mySharePaise || 0, curCode);
   const amtColor = isPositive ? 'text-positive' : 'text-alert';
   const badgeTxt = isPositive ? 'You lent' : 'You owe';
   const badgeColor = isPositive ? 'bg-positive/10 text-positive' : 'bg-alert/10 text-alert';
+  const curPill = curCode !== 'INR' ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-navy/10 text-navy text-[9px] font-bold">${escHtml(curCode)}</span>` : '';
   const checkedCount = (exp.participants || []).filter(p => p.checked).length;
   const splitLabel = exp.splitMode === 'unequally' ? 'Unequal' : exp.splitMode === 'shares' ? 'By shares' : 'Equal';
   const participantDesc = `${paidByYou ? 'Paid by you' : 'Paid by ' + exp.paidBy} · ${exp.group} (${splitLabel} · ${checkedCount})`;
@@ -1821,16 +2608,20 @@ function renderExpenseDOM(exp) {
     article.className = 'activity-item p-3.5 rounded-2xl bg-card shadow-card-sm flex items-center justify-between gap-3 tappable transition-transform cursor-pointer';
     article.setAttribute('data-type', 'expense');
     article.setAttribute('data-tx-id', exp.id);
+    article.setAttribute('data-date', exp.date || '');
+    article.setAttribute('data-amount-paise', String(exp.totalPaise || 0));
+    article.setAttribute('data-currency', curCode);
+    article.setAttribute('data-created-at', exp.createdAt || exp.date || '');
     article.innerHTML = `
       <div class="flex items-center gap-3 min-w-0 flex-1">
         <div class="w-11 h-11 rounded-xl ${iconBg} flex items-center justify-center shrink-0">
           <span class="material-symbols-outlined text-[22px]">${icon}</span>
         </div>
         <div class="flex flex-col min-w-0 flex-1">
-          <span class="text-sm font-bold text-navy truncate">${escHtml(exp.name)}</span>
+          <span class="text-sm font-bold text-navy truncate">${escHtml(exp.name)}${curPill}</span>
           <p class="text-xs text-muted truncate">${escHtml(participantDesc)}</p>
           <div class="flex items-center gap-2 mt-0.5 text-muted text-[11px]">
-            <span class="material-symbols-outlined text-[13px]">schedule</span><span>${escHtml(exp.timeLabel || '')}</span>
+            <span class="material-symbols-outlined text-[13px]">schedule</span><span>${escHtml(exp.timeLabel || '')} · ${escHtml(exp.date || '')}</span>
           </div>
         </div>
       </div>
@@ -1839,11 +2630,7 @@ function renderExpenseDOM(exp) {
         <span class="mt-0.5 px-2 py-0.5 rounded-full ${badgeColor} text-[10px] font-semibold">${badgeTxt}</span>
       </div>`;
     article.addEventListener('click', () => {
-      const breakdown = (exp.participants || [])
-        .filter(p => p.checked)
-        .map(p => `${p.name === 'You' ? 'You' : p.name.split(' ')[0]}: ${fmtPaise(p.computedPaise)}`)
-        .join(', ');
-      showToast(`${exp.name} (${fmtPaise(exp.totalPaise)}) — ${breakdown}`);
+      if (typeof window.openExpenseDetail === 'function') window.openExpenseDetail(exp.id);
     });
     const heading = dateGroup.firstElementChild;
     if (heading && heading.nextSibling) {
@@ -1857,7 +2644,7 @@ function renderExpenseDOM(exp) {
   if (recentSection && !recentSection.querySelector(`[data-home-tx-id="${exp.id}"]`)) {
     const newItem = document.createElement('div');
     newItem.setAttribute('data-home-tx-id', exp.id);
-    newItem.className = 'flex items-center justify-between p-3.5 bg-card rounded-2xl border border-black/[0.04] shadow-card-sm';
+    newItem.className = 'home-recent-row flex items-center justify-between p-3.5 bg-card rounded-2xl border border-black/[0.04] shadow-card-sm tappable transition-transform cursor-pointer';
     const iconBgHome = isPositive ? 'bg-navy/10 text-navy' : 'bg-alert/10 text-alert';
     newItem.innerHTML = `
       <div class="flex items-center gap-3 min-w-0">
@@ -1865,7 +2652,7 @@ function renderExpenseDOM(exp) {
           <span class="material-symbols-outlined text-[18px]">${icon}</span>
         </div>
         <div class="flex flex-col min-w-0 pr-2">
-          <span class="text-xs font-bold text-navy truncate">${escHtml(exp.name)}</span>
+          <span class="text-xs font-bold text-navy truncate">${escHtml(exp.name)}${curPill}</span>
           <span class="text-[11px] text-muted truncate">${escHtml(participantDesc)}</span>
           <span class="text-[10px] text-muted/70">${escHtml(exp.date || 'Today')} · ${escHtml(exp.timeLabel || '')}</span>
         </div>
@@ -1874,6 +2661,9 @@ function renderExpenseDOM(exp) {
         <span class="text-xs font-bold ${amtColor} num">${displayAmt}</span>
         <span class="text-[10px] font-semibold ${amtColor}">${badgeTxt}</span>
       </div>`;
+    newItem.addEventListener('click', () => {
+      if (typeof window.openExpenseDetail === 'function') window.openExpenseDetail(exp.id);
+    });
     const heading = recentSection.querySelector('.flex.items-center.justify-between');
     if (heading && heading.nextSibling) {
       recentSection.insertBefore(newItem, heading.nextSibling);
@@ -1884,6 +2674,7 @@ function renderExpenseDOM(exp) {
 }
 
 function renderSettlementDOM(stl) {
+  const curCode = stl.currency || 'INR';
   const iOweDirection = stl.direction === 'i_paid';
   const dirLine = iOweDirection
     ? `You paid ${stl.friend} · ${stl.methodLabel}`
@@ -1891,15 +2682,19 @@ function renderSettlementDOM(stl) {
   const amtColor = iOweDirection ? 'text-alert' : 'text-positive';
   const badgeTxt = iOweDirection ? 'You paid' : 'Received';
   const badgeColor = iOweDirection ? 'bg-alert/10 text-alert' : 'bg-positive/10 text-positive';
-  const displayAmt = iOweDirection ? '-' + fmtPaise(stl.amountPaise) : '+' + fmtPaise(stl.amountPaise);
+  const displayAmt = iOweDirection ? '-' + fmtPaise(stl.amountPaise, curCode) : '+' + fmtPaise(stl.amountPaise, curCode);
 
   const dateGroup = getOrCreateActivityDateGroup(stl.date);
   if (dateGroup && !dateGroup.querySelector(`[data-tx-id="${stl.id}"]`)) {
     incrementActivityDateGroupCount(dateGroup);
     const article = document.createElement('article');
-    article.className = 'activity-item p-3.5 rounded-2xl bg-card shadow-card-sm flex items-center justify-between gap-3 tappable transition-transform';
+    article.className = 'activity-item p-3.5 rounded-2xl bg-card shadow-card-sm flex items-center justify-between gap-3 tappable transition-transform cursor-pointer';
     article.setAttribute('data-type', 'settlement');
     article.setAttribute('data-tx-id', stl.id);
+    article.setAttribute('data-date', stl.date || '');
+    article.setAttribute('data-amount-paise', String(stl.amountPaise || 0));
+    article.setAttribute('data-currency', curCode);
+    article.setAttribute('data-created-at', stl.createdAt || stl.date || '');
     article.innerHTML = `
       <div class="flex items-center gap-3 min-w-0 flex-1">
         <div class="w-11 h-11 rounded-xl bg-teal/15 text-teal flex items-center justify-center shrink-0">
@@ -1909,7 +2704,7 @@ function renderSettlementDOM(stl) {
           <span class="text-sm font-bold text-navy truncate">Settlement · ${escHtml(stl.friend)}</span>
           <p class="text-xs text-muted truncate">${escHtml(dirLine)}${stl.note ? ' · ' + escHtml(stl.note) : ''}</p>
           <div class="flex items-center gap-2 mt-0.5 text-muted text-[11px]">
-            <span class="material-symbols-outlined text-[13px]">schedule</span><span>${escHtml(stl.timeLabel || '')}</span>
+            <span class="material-symbols-outlined text-[13px]">schedule</span><span>${escHtml(stl.timeLabel || '')} · ${escHtml(stl.date || '')}</span>
           </div>
         </div>
       </div>
@@ -1917,6 +2712,9 @@ function renderSettlementDOM(stl) {
         <span class="text-base font-extrabold ${amtColor} tracking-tight num">${displayAmt}</span>
         <span class="mt-0.5 px-2 py-0.5 rounded-full ${badgeColor} text-[10px] font-semibold">${badgeTxt}</span>
       </div>`;
+    article.addEventListener('click', () => {
+      if (typeof window.openExpenseDetail === 'function') window.openExpenseDetail(stl.id);
+    });
     const heading = dateGroup.firstElementChild;
     if (heading && heading.nextSibling) {
       dateGroup.insertBefore(article, heading.nextSibling);
@@ -1930,7 +2728,7 @@ function renderSettlementDOM(stl) {
     const icoColor = iOweDirection ? 'bg-alert/10 text-alert' : 'bg-positive/10 text-positive';
     const newItem = document.createElement('div');
     newItem.setAttribute('data-home-tx-id', stl.id);
-    newItem.className = 'flex items-center justify-between p-3.5 bg-card rounded-2xl border border-black/[0.04] shadow-card-sm';
+    newItem.className = 'home-recent-row flex items-center justify-between p-3.5 bg-card rounded-2xl border border-black/[0.04] shadow-card-sm tappable transition-transform cursor-pointer';
     newItem.innerHTML = `
       <div class="flex items-center gap-3 min-w-0">
         <div class="w-10 h-10 rounded-full ${icoColor} flex items-center justify-center shrink-0">
@@ -1946,6 +2744,9 @@ function renderSettlementDOM(stl) {
         <span class="text-xs font-bold ${amtColor} num">${displayAmt}</span>
         <span class="text-[10px] font-semibold ${amtColor}">${badgeTxt}</span>
       </div>`;
+    newItem.addEventListener('click', () => {
+      if (typeof window.openExpenseDetail === 'function') window.openExpenseDetail(stl.id);
+    });
     const heading = recentSection.querySelector('.flex.items-center.justify-between');
     if (heading && heading.nextSibling) {
       recentSection.insertBefore(newItem, heading.nextSibling);
@@ -1961,6 +2762,7 @@ function syncAllFriendCardsUI() {
   let settledCount = 0;
 
   document.querySelectorAll('#friends-list .friend-card').forEach(card => {
+    if (card.dataset.deleted === '1') return;
     const name = card.dataset.name;
     if (!name) return;
     const bal = FRIEND_BALANCES[name] ?? 0;
@@ -2023,15 +2825,15 @@ function syncAllFriendCardsUI() {
             </button>`;
         } else if (bal > 0) {
           btnWrap.innerHTML = `
-            <button class="px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container text-[11px] font-bold active:scale-95 flex items-center gap-1" data-first="${escHtml(firstName)}" onclick="showToast('Reminder sent to ' + this.dataset.first + '!')">
+            <button class="px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container text-[11px] font-bold active:scale-95 flex items-center gap-1" data-friend="${escHtml(name)}" onclick="event.stopPropagation(); sendFriendNudge(this.dataset.friend)">
               <span class="material-symbols-outlined text-[13px]">notifications_active</span>Remind
             </button>
-            <button class="w-7 h-7 rounded-full bg-surface-low text-on-surface flex items-center justify-center active:scale-95" data-friend="${escHtml(name)}" onclick="openSettleUp(this.dataset.friend)" title="Settle Up">
+            <button class="w-7 h-7 rounded-full bg-surface-low text-on-surface flex items-center justify-center active:scale-95" data-friend="${escHtml(name)}" onclick="event.stopPropagation(); openFriendDetail(this.dataset.friend)" title="View Details">
               <span class="material-symbols-outlined text-[15px]">chevron_right</span>
             </button>`;
         } else {
           btnWrap.innerHTML = `
-            <button class="w-7 h-7 rounded-full bg-surface-low text-on-surface flex items-center justify-center active:scale-95" data-friend="${escHtml(name)}" onclick="openSettleUp(this.dataset.friend)" title="Settle Up">
+            <button class="w-7 h-7 rounded-full bg-surface-low text-on-surface flex items-center justify-center active:scale-95" data-friend="${escHtml(name)}" onclick="event.stopPropagation(); openFriendDetail(this.dataset.friend)" title="View Details">
               <span class="material-symbols-outlined text-[15px]">chevron_right</span>
             </button>`;
         }
@@ -2039,7 +2841,7 @@ function syncAllFriendCardsUI() {
     }
   });
 
-  const totalFriends = document.querySelectorAll('#friends-list .friend-card').length;
+  const totalFriends = document.querySelectorAll('#friends-list .friend-card:not([data-deleted="1"])').length;
   const countBadge = document.getElementById('friends-count-badge');
   if (countBadge) countBadge.textContent = `${totalFriends} Friends`;
 
@@ -2071,6 +2873,7 @@ function syncAllGroupCardsUI() {
   let settledGroups = 0;
 
   document.querySelectorAll('#groups-container .group-card').forEach(gCard => {
+    if (gCard.dataset.deleted === '1') return;
     const key = canonicalGroupKey(gCard.dataset.name);
     const bal = GROUP_BALANCES[key] ?? 0;
     const absBal = Math.abs(bal);
@@ -2153,7 +2956,7 @@ function syncAllGroupCardsUI() {
     }
   });
 
-  const totalCards = document.querySelectorAll('#groups-container .group-card').length;
+  const totalCards = document.querySelectorAll('#groups-container .group-card:not([data-deleted="1"])').length;
   const grpBadge = document.getElementById('groups-count-badge');
   if (grpBadge) grpBadge.textContent = `${totalCards} Groups`;
 
@@ -2240,20 +3043,48 @@ function syncGlobalBalanceUIs() {
   if (barTeal) barTeal.style.width = `${tealPct}%`;
   if (barAlert) barAlert.style.width = `${alertPct}%`;
 
-  // Activity summary card & filter counts
-  const extraSpendPaise = PERSISTED.expenses.reduce((s, e) => s + (e.totalPaise || 0), 0);
-  const expCount = BASE_ACTIVITY_EXPENSES_COUNT + PERSISTED.expenses.length;
-  const stlCount = BASE_ACTIVITY_SETTLEMENTS_COUNT + PERSISTED.settlements.length;
+  // Activity summary card & filter counts (INR totals stay strict INR; multi-currency tracked separately)
+  const deletedSampleSet = new Set(PERSISTED.deletedSampleTx || []);
+  const deletedSampleExpSpend = SAMPLE_TRANSACTIONS
+    .filter(t => t.kind === 'expense' && deletedSampleSet.has(t.id) && (t.currency || 'INR') === 'INR')
+    .reduce((s, t) => s + (t.totalPaise || 0), 0);
+  const deletedSampleExpCount = SAMPLE_TRANSACTIONS.filter(t => t.kind === 'expense' && deletedSampleSet.has(t.id)).length;
+  const deletedSampleStlCount = SAMPLE_TRANSACTIONS.filter(t => t.kind === 'settlement' && deletedSampleSet.has(t.id)).length;
+
+  const extraInrSpendPaise = PERSISTED.expenses
+    .filter(e => (e.currency || 'INR') === 'INR')
+    .reduce((s, e) => s + (e.totalPaise || 0), 0);
+  const expCount = Math.max(0, BASE_ACTIVITY_EXPENSES_COUNT - deletedSampleExpCount) + PERSISTED.expenses.length;
+  const stlCount = Math.max(0, BASE_ACTIVITY_SETTLEMENTS_COUNT - deletedSampleStlCount) + PERSISTED.settlements.length;
   const allCount = expCount + stlCount;
 
   const actSpend = document.getElementById('act-sum-spend');
-  if (actSpend) actSpend.textContent = fmtPaise(BASE_ACTIVITY_SPEND_PAISE + extraSpendPaise);
+  if (actSpend) actSpend.textContent = fmtPaise(Math.max(0, BASE_ACTIVITY_SPEND_PAISE - deletedSampleExpSpend) + extraInrSpendPaise);
   const actNet = document.getElementById('act-sum-net');
   if (actNet) actNet.textContent = formattedNet;
   const actOwed = document.getElementById('act-sum-owed');
   if (actOwed) actOwed.textContent = (STATE.owedToMe > 0 ? '+' : '') + fmtPaise(STATE.owedToMe);
   const actOwe = document.getElementById('act-sum-owe');
   if (actOwe) actOwe.textContent = fmtPaise(STATE.iOwe);
+
+  // Display separate foreign-currency subtotals pill (never added into INR totals)
+  const fxSummary = computeForeignCurrencySummary();
+  const fxCodes = Object.keys(fxSummary);
+  ['home-fx-strip', 'act-fx-strip'].forEach(elId => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (fxCodes.length === 0) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+    } else {
+      el.classList.remove('hidden');
+      el.innerHTML = fxCodes.map(code => {
+        const b = fxSummary[code];
+        const sign = b.netOwedToMe > 0 ? '+' : b.netOwedToMe < 0 ? '-' : '';
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-navy/10 text-navy text-[11px] font-bold">${escHtml(code)} separate: ${sign}${fmtMoney(Math.abs(b.netOwedToMe), code)}</span>`;
+      }).join(' ');
+    }
+  });
 
   const actAllChip = document.getElementById('act-filter-all-count');
   if (actAllChip) actAllChip.textContent = allCount;
@@ -2287,6 +3118,15 @@ function buildPersistedSnapshot() {
       participants: (e.participants || []).map(p => ({ ...p })),
     })),
     settlements: PERSISTED.settlements.map(s => ({ ...s })),
+    deletedGroups: [...(PERSISTED.deletedGroups || [])],
+    editedGroups: JSON.parse(JSON.stringify(PERSISTED.editedGroups || {})),
+    deletedFriends: [...(PERSISTED.deletedFriends || [])],
+    editedFriends: JSON.parse(JSON.stringify(PERSISTED.editedFriends || {})),
+    deletedSampleTx: [...(PERSISTED.deletedSampleTx || [])],
+    editedSampleTx: JSON.parse(JSON.stringify(PERSISTED.editedSampleTx || {})),
+    notifications: [...(PERSISTED.notifications || [])],
+    readNotificationIds: [...(PERSISTED.readNotificationIds || [])],
+    settings: { ...DEFAULT_SETTINGS, ...(PERSISTED.settings || {}) },
   };
 }
 
@@ -2367,19 +3207,76 @@ function isValidPersistedState(data) {
   return true;
 }
 
+function tagSampleDOMItems() {
+  const sampleTitles = {
+    'Toscano Italian Bistro': SAMPLE_TRANSACTIONS[0],
+    'Blinkit Quick Groceries': SAMPLE_TRANSACTIONS[1],
+    'UPI Settlement: Aditya Verma': SAMPLE_TRANSACTIONS[2],
+    'Airtel Fiber & Electricity': SAMPLE_TRANSACTIONS[3],
+    'Tempo Traveler to Manali': SAMPLE_TRANSACTIONS[4],
+    'Meghana Foods Biryani': SAMPLE_TRANSACTIONS[5],
+    'UPI Payment to Rohan S.': SAMPLE_TRANSACTIONS[6],
+  };
+
+  document.querySelectorAll('#activity-feed .activity-group').forEach(grp => {
+    const h2 = grp.querySelector('h2')?.textContent || '';
+    if (h2.includes('18 Nov')) grp.dataset.dateKey = '2026-11-18';
+    else if (h2.includes('17 Nov')) grp.dataset.dateKey = '2026-11-17';
+    else if (h2.includes('Earlier')) grp.dataset.dateKey = '2026-11-15';
+  });
+
+  document.querySelectorAll('#activity-feed .activity-item').forEach(item => {
+    if (item.dataset.txId || item.dataset.sampleId) return;
+    const title = item.querySelector('span.text-sm.font-bold')?.textContent?.trim();
+    const meta = sampleTitles[title];
+    if (meta) {
+      item.dataset.sampleId = meta.id;
+      item.dataset.date = meta.date;
+      item.dataset.amountPaise = String(meta.totalPaise || meta.amountPaise || 0);
+      item.dataset.currency = meta.currency || 'INR';
+      item.dataset.createdAt = meta.createdAt;
+      item.classList.add('cursor-pointer');
+      item.addEventListener('click', () => {
+        if (typeof window.openExpenseDetail === 'function') window.openExpenseDetail(meta.id);
+      });
+    }
+  });
+
+  const homeSampleMap = {
+    'Toscano Italian Bistro': 'sample_exp_toscano',
+    'Airtel Fiber & Bills': 'sample_exp_airtel',
+    'Groceries & Supplies (Blinkit)': 'sample_exp_blinkit',
+  };
+  document.querySelectorAll('#home-recent-activity > div:not(:first-child)').forEach(row => {
+    if (row.dataset.homeTxId || row.dataset.sampleId) return;
+    const title = row.querySelector('span.text-xs.font-bold')?.textContent?.trim();
+    const sid = homeSampleMap[title];
+    if (sid) {
+      row.dataset.sampleId = sid;
+      row.classList.add('tappable', 'transition-transform', 'cursor-pointer');
+      row.addEventListener('click', () => {
+        if (typeof window.openExpenseDetail === 'function') window.openExpenseDetail(sid);
+      });
+    }
+  });
+}
+
 function loadPersistedState() {
+  tagSampleDOMItems();
   let raw = null;
   try {
     raw = localStorage.getItem(STORAGE_KEY);
   } catch (err) {
     console.warn('Equalify: localStorage unavailable, using sample data', err);
     syncPayerDropdown();
+    window._EQ_onReady?.();
     return;
   }
 
   if (!raw) {
     // Fresh browser profile: keep sample data intact
     syncPayerDropdown();
+    window._EQ_onReady?.();
     return;
   }
 
@@ -2390,6 +3287,7 @@ function loadPersistedState() {
     console.warn('Equalify: corrupted saved state JSON, falling back to sample data', err);
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
     syncPayerDropdown();
+    window._EQ_onReady?.();
     return;
   }
 
@@ -2397,6 +3295,7 @@ function loadPersistedState() {
     console.warn('Equalify: incompatible or invalid saved state, falling back to sample data');
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
     syncPayerDropdown();
+    window._EQ_onReady?.();
     return;
   }
 
@@ -2419,6 +3318,51 @@ function loadPersistedState() {
   PERSISTED.createdGroups = parsed.createdGroups.slice();
   PERSISTED.expenses = parsed.expenses.slice();
   PERSISTED.settlements = parsed.settlements.slice();
+  PERSISTED.deletedGroups = Array.isArray(parsed.deletedGroups) ? parsed.deletedGroups.slice() : [];
+  PERSISTED.editedGroups = isPlainObject(parsed.editedGroups) ? JSON.parse(JSON.stringify(parsed.editedGroups)) : {};
+  PERSISTED.deletedFriends = Array.isArray(parsed.deletedFriends) ? parsed.deletedFriends.slice() : [];
+  PERSISTED.editedFriends = isPlainObject(parsed.editedFriends) ? JSON.parse(JSON.stringify(parsed.editedFriends)) : {};
+  PERSISTED.deletedSampleTx = Array.isArray(parsed.deletedSampleTx) ? parsed.deletedSampleTx.slice() : [];
+  PERSISTED.editedSampleTx = isPlainObject(parsed.editedSampleTx) ? JSON.parse(JSON.stringify(parsed.editedSampleTx)) : {};
+  PERSISTED.notifications = Array.isArray(parsed.notifications) ? parsed.notifications.slice() : [];
+  PERSISTED.readNotificationIds = Array.isArray(parsed.readNotificationIds) ? parsed.readNotificationIds.slice() : [];
+  PERSISTED.settings = { ...DEFAULT_SETTINGS, ...(isPlainObject(parsed.settings) ? parsed.settings : {}) };
+
+  // Apply persisted deleted/edited friends
+  PERSISTED.deletedFriends.forEach(fname => {
+    delete FRIEND_BALANCES[fname];
+    document.querySelectorAll('#friends-list .friend-card').forEach(c => {
+      if (c.dataset.name === fname) { c.dataset.deleted = '1'; c.style.display = 'none'; }
+    });
+  });
+  Object.values(PERSISTED.editedFriends).forEach(ef => {
+    if (ef.origName && ef.name) {
+      AVATAR_COLORS[ef.name] = ef.colorPair || AVATAR_COLORS[ef.origName] || AF_PALETTES[0];
+      applyFriendMetaToDOM(ef.origName, ef.name, ef.contact, AVATAR_COLORS[ef.name]);
+    }
+  });
+
+  // Apply persisted deleted/edited groups
+  PERSISTED.deletedGroups.forEach(gname => {
+    delete GROUP_MEMBERS[gname];
+    delete GROUP_BALANCES[gname];
+    document.querySelectorAll('#groups-container .group-card').forEach(c => {
+      if (canonicalGroupKey(c.dataset.name) === gname) { c.dataset.deleted = '1'; c.style.display = 'none'; }
+    });
+    document.querySelectorAll('#home-active-circles .home-circle-row').forEach(r => {
+      if (canonicalGroupKey(r.dataset.groupKey) === gname) r.style.display = 'none';
+    });
+    const aeSel = document.getElementById('ae-group');
+    if (aeSel) [...aeSel.options].forEach(o => { if (canonicalGroupKey(o.value) === gname) o.remove(); });
+  });
+  Object.values(PERSISTED.editedGroups).forEach(eg => {
+    if (eg.origName && eg.name) {
+      applyGroupMetaToDOM(eg.origName, eg.name, eg.members || GROUP_MEMBERS[eg.name] || ['You'], eg.desc);
+    }
+  });
+
+  // Apply deleted sample transactions
+  PERSISTED.deletedSampleTx.forEach(sid => removeTransactionDOM(sid));
 
   // Restore added friends (avatars, Create Group list, Friends DOM)
   PERSISTED.addedFriends.forEach(friendObj => {
@@ -2454,6 +3398,7 @@ function loadPersistedState() {
   syncAllFriendCardsUI();
   syncAllGroupCardsUI();
   syncGlobalBalanceUIs();
+  window._EQ_onReady?.();
 }
 
 function clearPersistedState(reload = true) {
@@ -2464,6 +3409,49 @@ function clearPersistedState(reload = true) {
 }
 window.resetEqualifyDemo = clearPersistedState;
 
+// Internal bridge for Phase 3 modular UI screens (no duplicate ledger copies)
+window._EQ = {
+  SUPPORTED_CURRENCIES,
+  DEFAULT_SETTINGS,
+  STATE,
+  FRIEND_BALANCES,
+  GROUP_MEMBERS,
+  GROUP_BALANCES,
+  GROUP_LAST_NOTES,
+  AVATAR_COLORS,
+  PERSISTED,
+  CG_TYPES,
+  CG_SAMPLE_FRIENDS,
+  AF_PALETTES,
+  fmtMoney,
+  fmtPaise,
+  escHtml,
+  initials,
+  canonicalGroupKey,
+  getAllTransactions,
+  getTransactionById,
+  computeForeignCurrencySummary,
+  recalculateGlobalTotals,
+  syncAllFriendCardsUI,
+  syncAllGroupCardsUI,
+  syncGlobalBalanceUIs,
+  syncPayerDropdown,
+  savePersistedState,
+  clearPersistedState,
+  openEditExpense,
+  deleteTransaction,
+  openEditGroup,
+  deleteGroup,
+  openEditFriend,
+  deleteFriend,
+  setActivityDateRange,
+  setActivitySort,
+  setFriendSort,
+  getActivityDateFilter: () => _activityDateFilter,
+  getActivitySort: () => _activitySort,
+  getFriendSort: () => _friendSort,
+};
+
 // Expose inline HTML event handlers on window for ES module compatibility
 Object.assign(window, {
   switchTab,
@@ -2472,11 +3460,15 @@ Object.assign(window, {
   filterGroups,
   setActivityFilter,
   filterActivity,
+  setActivityDateRange,
+  setActivitySort,
   setFriendFilter,
   filterFriends,
+  setFriendSort,
   openAddExpense,
   closeAddExpense,
   aeOnAmountChange,
+  aeOnCurrencyChange,
   aeAddAmount,
   aeSetAmount,
   aeOnGroupChange,
@@ -2484,6 +3476,8 @@ Object.assign(window, {
   aeSelectAll,
   aeUpdateSummary,
   aeSaveExpense,
+  openEditExpense,
+  deleteTransaction,
   openSettleUp,
   closeSettleUp,
   suOnAmountChange,
@@ -2492,11 +3486,15 @@ Object.assign(window, {
   suSetQuickCustom,
   suSaveSettlement,
   openCreateGroup,
+  openEditGroup,
+  deleteGroup,
   closeCreateGroup,
   cgOnMemberToggle,
   cgUpdatePreview,
   cgSaveGroup,
   openAddFriend,
+  openEditFriend,
+  deleteFriend,
   closeAddFriend,
   afUpdatePreview,
   afSaveFriend,

@@ -27,20 +27,20 @@
         </div>
         <span class="text-[18px] font-extrabold tracking-tight text-navy leading-none">Equalify</span>
       </div>
-      <span class="text-xs font-semibold text-muted mt-0.5">Hi, Kabir 👋</span>
+      <span id="header-greeting" class="text-xs font-semibold text-muted mt-0.5">Hi, Kabir 👋</span>
     </div>
     <!-- Right actions -->
     <div class="flex items-center gap-2.5">
-      <button aria-label="Notifications"
+      <button id="header-notif-btn" aria-label="Notifications"
         class="relative w-9 h-9 flex items-center justify-center rounded-full bg-card shadow-sm border border-black/[0.05] text-navy active:scale-95 transition-transform"
-        onclick="showToast('No new notifications')">
+        onclick="openNotifications()">
         <span class="material-symbols-outlined text-[20px]">notifications</span>
-        <span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-teal ring-2 ring-white"></span>
+        <span id="header-notif-dot" class="absolute top-2 right-2 w-2 h-2 rounded-full bg-teal ring-2 ring-white"></span>
       </button>
-      <button aria-label="User Profile"
+      <button id="header-profile-btn" aria-label="User Profile"
         class="relative w-9 h-9 rounded-full ring-2 ring-teal/30 overflow-hidden active:scale-95 transition-transform bg-teal/10 flex items-center justify-center"
-        onclick="showToast('Profile settings coming soon')">
-        <span class="text-sm font-extrabold text-teal">KM</span>
+        onclick="openProfileSettings()">
+        <span id="header-profile-initials" class="text-sm font-extrabold text-teal">KM</span>
       </button>
     </div>
   </div>
@@ -75,6 +75,7 @@
             <span class="text-2xl font-bold text-navy/60 num">.00</span>
           </div>
           <p id="home-hero-sub" class="text-xs text-muted font-medium -mt-1">Active across 4 circles · 2 pending settlements</p>
+          <div id="home-fx-strip" class="hidden flex flex-wrap gap-1.5"></div>
           <!-- Trend row -->
           <div class="flex items-center justify-between pt-2.5 mt-1 border-t border-black/[0.04]">
             <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-positive/10 text-positive font-semibold text-xs font-inter">
@@ -121,7 +122,7 @@
               <span class="text-[11px] text-muted font-medium truncate mt-0.5">From Goa Villa &amp; Flats</span>
             </div>
           </div>
-          <button class="mt-3 inline-flex items-center gap-1 text-[11px] font-bold text-positive" onclick="showToast('Reminders sent!')">
+          <button class="mt-3 inline-flex items-center gap-1 text-[11px] font-bold text-positive" onclick="sendGroupReminders('all')">
             <span>Remind all</span>
             <span class="material-symbols-outlined text-[13px]">notifications_active</span>
           </button>
@@ -166,7 +167,7 @@
           <span class="text-xs font-semibold text-navy truncate">2 Goa Trip balances pending</span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <button class="px-2.5 py-1 bg-teal hover:bg-teal/80 text-white rounded-lg text-[11px] font-bold active:scale-95 transition-transform" onclick="showToast('Nudge sent via WhatsApp!')">Nudge</button>
+          <button class="px-2.5 py-1 bg-teal hover:bg-teal/80 text-white rounded-lg text-[11px] font-bold active:scale-95 transition-transform" onclick="sendFriendNudge('Aditya Verma')">Nudge</button>
           <button class="text-muted inline-flex p-0.5 active:scale-90" onclick="document.getElementById('home-alert').remove()">
             <span class="material-symbols-outlined text-[16px]">close</span>
           </button>
@@ -420,7 +421,7 @@
               <span class="material-symbols-outlined text-[13px] text-teal shrink-0">receipt</span>
               <span class="truncate">Last: <strong class="text-on-surface font-medium">Villa rental balance</strong></span>
             </div>
-            <button class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-on-surface text-[11px] font-semibold active:scale-95 shrink-0" onclick="showToast('Reminders sent!')">
+            <button class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-on-surface text-[11px] font-semibold active:scale-95 shrink-0" onclick="event.stopPropagation(); sendGroupReminders('Goa Beach Villa')">
               <span class="material-symbols-outlined text-[12px] text-teal">notifications_active</span>
               Remind (2)
             </button>
@@ -579,6 +580,12 @@
         </div>
 
       </div><!-- /groups-container -->
+
+      <div id="groups-empty-state" class="hidden flex-col items-center justify-center p-8 rounded-2xl bg-card shadow-card-sm text-center gap-2">
+        <span class="material-symbols-outlined text-[32px] text-muted">group_off</span>
+        <p class="text-sm font-bold text-navy">No circles match this filter</p>
+        <p class="text-xs text-muted">Try clearing search filters or create a new group.</p>
+      </div>
     </div>
   </section>
 
@@ -595,7 +602,7 @@
         </div>
         <button aria-label="Export Ledger"
           class="w-10 h-10 rounded-full bg-card shadow-card-sm flex items-center justify-center text-navy active:scale-95 transition-transform shrink-0"
-          onclick="showToast('PDF export coming soon')">
+          onclick="openExportModal()">
           <span class="material-symbols-outlined text-[20px]">download</span>
         </button>
       </div>
@@ -618,10 +625,17 @@
           <button class="chip activity-chip shrink-0 px-3.5 h-8 rounded-full bg-card text-muted font-inter text-xs font-semibold shadow-card-sm flex items-center gap-1" data-filter="settlement" onclick="setActivityFilter(this,'settlement')">
             <span>Settlements</span><span id="act-filter-stl-count" class="px-1.5 rounded-full bg-surface-low text-muted text-[10px]">6</span>
           </button>
-          <button class="ml-auto shrink-0 px-3 h-8 rounded-full bg-card text-muted font-inter text-xs font-semibold shadow-card-sm flex items-center gap-1.5" onclick="showToast('Date picker coming soon')">
+          <button id="act-date-picker-btn" class="ml-auto shrink-0 px-3 h-8 rounded-full bg-card text-navy font-inter text-xs font-semibold shadow-card-sm flex items-center gap-1.5 active:scale-95 transition-transform" onclick="openDatePicker()">
             <span class="material-symbols-outlined text-[15px] text-teal">calendar_today</span>
-            <span>Nov 2026</span>
+            <span id="act-date-picker-label">Nov 2026</span>
             <span class="material-symbols-outlined text-[13px]">expand_more</span>
+          </button>
+        </div>
+        <div class="flex items-center justify-between px-1">
+          <div id="act-fx-strip" class="hidden flex flex-wrap gap-1.5"></div>
+          <button id="act-sort-btn" class="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-muted hover:text-navy" onclick="cycleActivitySort()">
+            <span class="material-symbols-outlined text-[14px]">swap_vert</span>
+            <span id="act-sort-label">Newest first</span>
           </button>
         </div>
       </div>
@@ -839,6 +853,12 @@
 
       </div><!-- /activity-feed -->
 
+      <div id="activity-empty-state" class="hidden flex-col items-center justify-center p-8 rounded-2xl bg-card shadow-card-sm text-center gap-2">
+        <span class="material-symbols-outlined text-[32px] text-muted">receipt_long</span>
+        <p class="text-sm font-bold text-navy">No matching activity</p>
+        <p class="text-xs text-muted">Adjust the date range, search query, or filter chip.</p>
+      </div>
+
       <!-- End of stream -->
       <div class="mt-4 mb-2 flex flex-col items-center text-center">
         <div class="w-8 h-8 rounded-full bg-surface-low flex items-center justify-center text-muted mb-1.5">
@@ -881,7 +901,7 @@
               class="w-full bg-transparent border-0 p-0 text-on-surface placeholder:text-muted text-sm focus:ring-0 focus:outline-none"
               oninput="filterFriends()">
           </div>
-          <button class="h-12 w-12 flex items-center justify-center rounded-xl bg-card text-on-surface shadow-card-sm border border-black/[0.04] active:scale-95 transition-transform" onclick="showToast('Filter options coming soon')">
+          <button id="friends-sort-btn" aria-label="Sort and filter friends" class="h-12 w-12 flex items-center justify-center rounded-xl bg-card text-on-surface shadow-card-sm border border-black/[0.04] active:scale-95 transition-transform" onclick="openFriendSortModal()">
             <span class="material-symbols-outlined text-[20px]">tune</span>
           </button>
         </div>
@@ -938,7 +958,7 @@
 
       <!-- Quick shortcuts -->
       <div class="grid grid-cols-2 gap-2.5">
-        <div class="flex items-center gap-3 p-3 rounded-2xl bg-card shadow-card-sm tappable transition-transform cursor-pointer" onclick="showToast('QR Scanner coming soon')">
+        <div class="flex items-center gap-3 p-3 rounded-2xl bg-card shadow-card-sm tappable transition-transform cursor-pointer" onclick="openQrModal()">
           <div class="w-10 h-10 rounded-xl bg-navy text-white flex items-center justify-center shrink-0">
             <span class="material-symbols-outlined text-[20px]">qr_code_scanner</span>
           </div>
@@ -947,7 +967,7 @@
             <span class="text-[11px] text-muted truncate">Pay or direct link</span>
           </div>
         </div>
-        <div class="flex items-center gap-3 p-3 rounded-2xl bg-card shadow-card-sm tappable transition-transform cursor-pointer" onclick="showToast('Invite link copied!')">
+        <div class="flex items-center gap-3 p-3 rounded-2xl bg-card shadow-card-sm tappable transition-transform cursor-pointer" onclick="inviteContacts()">
           <div class="w-10 h-10 rounded-xl bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
             <span class="material-symbols-outlined text-[20px]">send_to_mobile</span>
           </div>
@@ -961,7 +981,7 @@
       <!-- Mutual ledgers heading -->
       <div class="flex items-center justify-between px-1">
         <h2 class="text-sm font-bold text-on-surface">Mutual Ledgers</h2>
-        <span class="text-[11px] text-muted uppercase tracking-wider">Sorted by balance</span>
+        <span id="friends-sort-label" class="text-[11px] text-muted uppercase tracking-wider">Sorted by balance</span>
       </div>
 
       <!-- Friends list -->
@@ -1211,6 +1231,12 @@
         </div>
 
       </div><!-- /friends-list -->
+
+      <div id="friends-empty-state" class="hidden flex-col items-center justify-center p-8 rounded-2xl bg-card shadow-card-sm text-center gap-2">
+        <span class="material-symbols-outlined text-[32px] text-muted">person_search</span>
+        <p class="text-sm font-bold text-navy">No friends match your search</p>
+        <p class="text-xs text-muted">Clear your search filter or add a new friend.</p>
+      </div>
     </div>
   </section>
 
@@ -1247,7 +1273,7 @@
 </nav>
 
 <!-- Toast notification -->
-<div id="toast" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-navy text-white text-xs font-semibold font-inter shadow-lg opacity-0 transition-opacity duration-300 pointer-events-none whitespace-nowrap">
+<div id="toast" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-[95] px-4 py-2.5 rounded-full bg-navy text-white text-xs font-semibold font-inter shadow-lg opacity-0 transition-opacity duration-300 pointer-events-none whitespace-nowrap">
   Message here
 </div>
 
@@ -1263,11 +1289,17 @@
     <div class="w-10 h-1 rounded-full bg-surface-high mx-auto mb-3"></div>
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-base font-extrabold text-navy leading-tight">Add Expense</h2>
+        <h2 id="ae-sheet-title" class="text-base font-extrabold text-navy leading-tight">Add Expense</h2>
         <p class="text-[11px] text-muted mt-0.5" id="ae-header-sub">Split with your group or friends</p>
       </div>
       <div class="flex items-center gap-2">
-        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal/10 text-teal border border-teal/20">INR ₹</span>
+        <select id="ae-currency" aria-label="Expense currency" onchange="aeOnCurrencyChange()" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal/10 text-teal border border-teal/20 focus:outline-none">
+          <option value="INR">INR ₹</option>
+          <option value="USD">USD $</option>
+          <option value="EUR">EUR €</option>
+          <option value="GBP">GBP £</option>
+          <option value="AED">AED د.إ</option>
+        </select>
         <button class="w-8 h-8 rounded-full bg-surface-low flex items-center justify-center text-muted active:scale-90 transition-transform" onclick="closeAddExpense()" aria-label="Close">
           <span class="material-symbols-outlined text-[18px]">close</span>
         </button>
@@ -1284,7 +1316,7 @@
         <label class="text-[11px] font-bold uppercase tracking-wider text-muted">Total Expense Amount</label>
       </div>
       <div class="flex items-baseline gap-1 border-b-2 border-teal/40 pb-2 focus-within:border-teal transition-colors">
-        <span class="text-3xl font-extrabold text-navy">₹</span>
+        <span id="ae-currency-symbol" class="text-3xl font-extrabold text-navy">₹</span>
         <input id="ae-amount" type="number" inputmode="decimal" min="0" step="0.01"
           placeholder="0"
           class="w-full text-4xl font-extrabold bg-transparent focus:outline-none tracking-tight num zero"
@@ -1457,7 +1489,7 @@
       class="flex-1 py-3 px-4 rounded-xl bg-navy text-white font-bold text-sm shadow-card flex items-center justify-center gap-2 active:scale-[.98] transition-transform"
       onclick="aeSaveExpense()">
       <span class="material-symbols-outlined text-[18px] text-teal">check_circle</span>
-      <span>Save Expense</span>
+      <span id="ae-save-label">Save Expense</span>
       <span class="text-xs font-normal text-white/50 num" id="ae-save-amt">• ₹0</span>
     </button>
   </div>
@@ -1648,8 +1680,8 @@
     <div class="w-10 h-1 rounded-full bg-black/10 mx-auto mb-4"></div>
     <div class="flex items-center justify-between mb-1">
       <div class="flex flex-col gap-0.5">
-        <h2 class="text-base font-extrabold text-navy leading-tight">Create Group</h2>
-        <span class="text-[10px] font-semibold text-muted tracking-wide uppercase">New Shared Ledger Circle</span>
+        <h2 id="cg-sheet-title" class="text-base font-extrabold text-navy leading-tight">Create Group</h2>
+        <span id="cg-sheet-sub" class="text-[10px] font-semibold text-muted tracking-wide uppercase">New Shared Ledger Circle</span>
       </div>
       <button onclick="closeCreateGroup()" class="w-9 h-9 rounded-full bg-surface-low text-on-surface flex items-center justify-center active:scale-90 transition-transform">
         <span class="material-symbols-outlined text-[20px]">close</span>
@@ -1801,7 +1833,7 @@
     <button onclick="cgSaveGroup()"
       class="flex-[2] py-3.5 rounded-2xl bg-navy text-white text-sm font-extrabold flex items-center justify-center gap-2 active:scale-[0.97] transition-transform shadow-md">
       <span class="material-symbols-outlined text-[18px] text-teal">group_add</span>
-      <span>Create Group</span>
+      <span id="cg-save-label">Create Group</span>
     </button>
   </div>
 
@@ -1819,7 +1851,7 @@
     <div class="w-10 h-1 rounded-full bg-black/10 mx-auto mb-4"></div>
     <div class="flex items-center justify-between mb-1">
       <div class="flex flex-col gap-0.5">
-        <h2 class="text-base font-extrabold text-navy leading-tight">Add Friend</h2>
+        <h2 id="af-sheet-title" class="text-base font-extrabold text-navy leading-tight">Add Friend</h2>
         <span class="text-[10px] font-semibold text-muted tracking-wide uppercase">New 1-on-1 Ledger Contact</span>
       </div>
       <button onclick="closeAddFriend()" class="w-9 h-9 rounded-full bg-surface-low text-on-surface flex items-center justify-center active:scale-90 transition-transform">
@@ -1911,11 +1943,31 @@
     <button onclick="afSaveFriend()"
       class="flex-[2] py-3.5 rounded-2xl bg-teal text-white text-sm font-extrabold flex items-center justify-center gap-2 active:scale-[0.97] transition-transform shadow-md">
       <span class="material-symbols-outlined text-[18px]">person_add</span>
-      <span>Add Friend</span>
+      <span id="af-save-label">Add Friend</span>
     </button>
   </div>
 
 </div><!-- /af-sheet -->
+
+<!-- ════════════════════════════════════════════
+     PHASE 3 FULL-SCREEN VIEWS & MODALS
+════════════════════════════════════════════ -->
+<div id="group-detail-overlay" class="fixed inset-0 z-50 hidden flex-col bg-surface overflow-hidden" role="dialog" aria-modal="true" aria-label="Group Details"></div>
+<div id="friend-detail-overlay" class="fixed inset-0 z-50 hidden flex-col bg-surface overflow-hidden" role="dialog" aria-modal="true" aria-label="Friend Balance Details"></div>
+<div id="expense-detail-overlay" class="fixed inset-0 z-[55] hidden flex-col bg-surface overflow-hidden" role="dialog" aria-modal="true" aria-label="Expense Details"></div>
+<div id="notif-overlay" class="fixed inset-0 z-[60] hidden flex-col bg-surface overflow-hidden" role="dialog" aria-modal="true" aria-label="Notifications"></div>
+<div id="profile-overlay" class="fixed inset-0 z-[60] hidden flex-col bg-surface overflow-hidden" role="dialog" aria-modal="true" aria-label="Profile and Settings"></div>
+<div id="help-overlay" class="fixed inset-0 z-[65] hidden flex-col bg-surface overflow-hidden" role="dialog" aria-modal="true" aria-label="Help and Support"></div>
+
+<!-- Bottom-sheet / Modal overlays -->
+<div id="dp-overlay" class="fixed inset-0 z-[70] hidden flex-col justify-end bg-navy/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Select Date Range"></div>
+<div id="export-overlay" class="fixed inset-0 z-[70] hidden flex-col justify-end bg-navy/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Export Activity Report"></div>
+<div id="friend-sort-overlay" class="fixed inset-0 z-[70] hidden flex-col justify-end bg-navy/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Sort Friends"></div>
+<div id="qr-modal" class="fixed inset-0 z-[75] hidden items-center justify-center p-4 bg-navy/65 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Scan or Share UPI QR"></div>
+<div id="confirm-modal" class="fixed inset-0 z-[85] hidden items-center justify-center p-4 bg-navy/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Confirm Action"></div>
+
+<!-- Print-ready ledger export output -->
+<section id="print-report-area" class="hidden print:block p-6 bg-white text-black"></section>
 
 
 <!-- ════════════════════════════════════════════

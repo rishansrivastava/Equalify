@@ -16,5 +16,8 @@ import './style.css';
 // Preserved Equalify application logic
 import './app.js';
 
+// Phase 3 screens & complete workflows
+import './phase3.js';
+
 // Capacitor native Android integration (StatusBar, Keyboard, hardware Back button)
 import './capacitor-bridge.js';
