@@ -45,6 +45,7 @@ function handleEqualifyBack() {
   // 1. Close topmost open overlay/sheet in strict descending z-index order
   const unifiedStack = [
     { type: 'overlay', id: 'confirm-modal', close: () => window.closeConfirmDialog?.() },
+    { type: 'overlay', id: 'auth-screen', close: () => window.closeAuthScreen?.(), guard: el => el.dataset.manualOpen === '1' },
     { type: 'overlay', id: 'qr-modal', close: () => window.closeQrModal?.() },
     { type: 'overlay', id: 'dp-overlay', close: () => window.closeDatePicker?.() },
     { type: 'overlay', id: 'export-overlay', close: () => window.closeExportModal?.() },
@@ -64,7 +65,7 @@ function handleEqualifyBack() {
     const el = document.getElementById(item.id);
     if (!el) continue;
     const isOpen = item.type === 'sheet' ? el.classList.contains('open') : !el.classList.contains('hidden');
-    if (isOpen) {
+    if (isOpen && (!item.guard || item.guard(el))) {
       item.close();
       return { handled: true, action: item.type === 'sheet' ? 'closed-sheet' : 'closed-overlay', target: item.id };
     }
@@ -1111,11 +1112,15 @@ function removeTransactionDOM(txId) {
   }
 }
 
+let _cloudModeActive = false;
+
 function getAllTransactions() {
   const deletedSample = new Set(PERSISTED.deletedSampleTx || []);
-  const samples = SAMPLE_TRANSACTIONS
-    .filter(tx => !deletedSample.has(tx.id))
-    .map(tx => (PERSISTED.editedSampleTx && PERSISTED.editedSampleTx[tx.id]) ? { ...PERSISTED.editedSampleTx[tx.id] } : { ...tx });
+  const samples = _cloudModeActive
+    ? []
+    : SAMPLE_TRANSACTIONS
+      .filter(tx => !deletedSample.has(tx.id))
+      .map(tx => (PERSISTED.editedSampleTx && PERSISTED.editedSampleTx[tx.id]) ? { ...PERSISTED.editedSampleTx[tx.id] } : { ...tx });
   const customExp = PERSISTED.expenses.map(e => ({ ...e, kind: 'expense' }));
   const customStl = PERSISTED.settlements.map(s => ({ ...s, kind: 'settlement' }));
   return [...customExp, ...customStl, ...samples].sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
@@ -1252,7 +1257,8 @@ function aeSaveExpense() {
   syncAllFriendCardsUI();
   syncAllGroupCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  window._EQ_enqueueCloud?.('UPSERT_EXPENSE', expenseRecord.id, expenseRecord);
 
   closeAddExpense();
   showToast(`"${name}" ${editingId ? 'updated' : 'saved'} — ${fmtPaise(totalPaise, curCode)} split ${checkedMembers.length} ways`);
@@ -1301,7 +1307,10 @@ function deleteTransaction(txId) {
   syncAllFriendCardsUI();
   syncAllGroupCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  if (!tx.isSample) {
+    window._EQ_enqueueCloud?.(tx.kind === 'settlement' ? 'DELETE_SETTLEMENT' : 'DELETE_EXPENSE', tx.id, tx);
+  }
   showToast(`"${tx.name || ('Settlement · ' + tx.friend)}" deleted`);
   window._EQ_refreshOpenViews?.();
   return true;
@@ -1583,6 +1592,7 @@ function suSaveSettlement() {
     direction: iOweDirection ? 'i_paid' : 'they_paid',
     method,
     methodLabel,
+    currency: 'INR',
     date: dateVal,
     timeLabel,
     note: noteVal,
@@ -1595,7 +1605,8 @@ function suSaveSettlement() {
   syncAllFriendCardsUI();
   syncAllGroupCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  window._EQ_enqueueCloud?.('UPSERT_SETTLEMENT', settlementRecord.id, settlementRecord);
 
   closeSettleUp();
   const toastMsg = iOweDirection
@@ -1928,6 +1939,7 @@ function cgSaveGroup() {
     if (desc) GROUP_LAST_NOTES[groupName] = desc;
 
     const createdIdx = PERSISTED.createdGroups.findIndex(g => g.name === oldKey);
+    const existingGrp = createdIdx >= 0 ? PERSISTED.createdGroups[createdIdx] : null;
     if (createdIdx >= 0) {
       PERSISTED.createdGroups[createdIdx] = {
         ...PERSISTED.createdGroups[createdIdx],
@@ -1944,7 +1956,16 @@ function cgSaveGroup() {
     applyGroupMetaToDOM(oldKey, groupName, selectedMembers, desc);
     syncAllGroupCardsUI();
     syncGlobalBalanceUIs();
-    savePersistedState();
+    if (!_cloudModeActive) savePersistedState();
+    window._EQ_enqueueCloud?.('UPSERT_GROUP', 'grp_' + groupName.toLowerCase(), {
+      id: existingGrp?.id,
+      cloudId: existingGrp?.cloudId || existingGrp?.id,
+      origName: oldKey,
+      name: groupName,
+      desc,
+      typeKey,
+      members: selectedMembers.slice(),
+    });
     closeCreateGroup();
     showToast(`Group "${groupName}" updated`);
     window._EQ_refreshOpenViews?.(groupName);
@@ -1967,7 +1988,8 @@ function cgSaveGroup() {
   renderCreatedGroupDOM(groupRecord);
   syncAllGroupCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  window._EQ_enqueueCloud?.('UPSERT_GROUP', 'grp_' + groupName.toLowerCase(), groupRecord);
 
   closeCreateGroup();
   showToast(`Group "${groupName}" created with ${selectedMembers.length} members!`);
@@ -2013,7 +2035,8 @@ function deleteGroup(groupName) {
   delete GROUP_LAST_NOTES[canon];
   if (PERSISTED.editedGroups) delete PERSISTED.editedGroups[canon];
 
-  const wasCreated = PERSISTED.createdGroups.some(g => g.name === canon);
+  const targetGrp = PERSISTED.createdGroups.find(g => g.name === canon);
+  const wasCreated = Boolean(targetGrp);
   if (wasCreated) {
     PERSISTED.createdGroups = PERSISTED.createdGroups.filter(g => g.name !== canon);
   } else if (!PERSISTED.deletedGroups.includes(canon)) {
@@ -2036,7 +2059,13 @@ function deleteGroup(groupName) {
 
   syncAllGroupCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  if (wasCreated || _cloudModeActive) {
+    window._EQ_enqueueCloud?.('DELETE_GROUP', 'grp_' + canon.toLowerCase(), {
+      name: canon,
+      cloudId: targetGrp?.cloudId || targetGrp?.id,
+    });
+  }
   showToast(`Group "${canon}" removed`);
   return true;
 }
@@ -2227,6 +2256,7 @@ function afSaveFriend() {
     AVATAR_COLORS[name] = [colorPair[0], colorPair[1]];
 
     const addedIdx = PERSISTED.addedFriends.findIndex(f => f.name === oldName);
+    const existingFr = addedIdx >= 0 ? PERSISTED.addedFriends[addedIdx] : null;
     if (addedIdx >= 0) {
       PERSISTED.addedFriends[addedIdx] = { ...PERSISTED.addedFriends[addedIdx], name, contact, colorPair: [...colorPair] };
     } else {
@@ -2240,7 +2270,14 @@ function afSaveFriend() {
     syncPayerDropdown();
     syncAllFriendCardsUI();
     syncGlobalBalanceUIs();
-    savePersistedState();
+    if (!_cloudModeActive) savePersistedState();
+    window._EQ_enqueueCloud?.('UPSERT_FRIEND', 'fr_' + name.toLowerCase(), {
+      cloudId: existingFr?.cloudId,
+      origName: oldName,
+      name,
+      contact,
+      colorPair: [...colorPair],
+    });
     closeAddFriend();
     showToast(`Updated "${name}"`);
     window._EQ_refreshOpenViews?.(name);
@@ -2273,7 +2310,8 @@ function afSaveFriend() {
   syncPayerDropdown();
   syncAllFriendCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  window._EQ_enqueueCloud?.('UPSERT_FRIEND', 'fr_' + name.toLowerCase(), friendRecord);
 
   closeAddFriend();
   showToast(`"${name}" added to Friends!`);
@@ -2306,7 +2344,8 @@ function deleteFriend(friendName) {
   delete AVATAR_COLORS[friendName];
   if (PERSISTED.editedFriends) delete PERSISTED.editedFriends[friendName];
 
-  const wasAdded = PERSISTED.addedFriends.some(f => f.name === friendName);
+  const targetFr = PERSISTED.addedFriends.find(f => f.name === friendName);
+  const wasAdded = Boolean(targetFr);
   if (wasAdded) {
     PERSISTED.addedFriends = PERSISTED.addedFriends.filter(f => f.name !== friendName);
   } else if (!PERSISTED.deletedFriends.includes(friendName)) {
@@ -2328,7 +2367,13 @@ function deleteFriend(friendName) {
   syncPayerDropdown();
   syncAllFriendCardsUI();
   syncGlobalBalanceUIs();
-  savePersistedState();
+  if (!_cloudModeActive) savePersistedState();
+  if (wasAdded || _cloudModeActive) {
+    window._EQ_enqueueCloud?.('DELETE_FRIEND', 'fr_' + friendName.toLowerCase(), {
+      name: friendName,
+      cloudId: targetFr?.cloudId,
+    });
+  }
   showToast(`Removed ${friendName}`);
   return true;
 }
@@ -2411,12 +2456,13 @@ function renderAddedFriendDOM(friendObj) {
 
   const friendsList = document.getElementById('friends-list');
   if (friendsList) {
-    const exists = [...friendsList.querySelectorAll('.friend-card')].some(c => c.dataset.name === name);
+    const exists = [...friendsList.querySelectorAll('.friend-card:not([data-deleted="1"])')].some(c => c.dataset.name === name);
     if (!exists) {
       const card = document.createElement('div');
       card.className = 'friend-card rounded-2xl bg-card p-4 shadow-card-sm';
       card.setAttribute('data-category', 'settled');
       card.setAttribute('data-name', name);
+      card.setAttribute('data-added-friend', '1');
       card.innerHTML = `
         <div class="flex items-start justify-between gap-3 mb-2.5">
           <div class="flex items-center gap-3 min-w-0">
@@ -2468,7 +2514,7 @@ function renderCreatedGroupDOM(groupObj) {
   // 2. Inject into Groups tab (#groups-container)
   const groupsContainer = document.getElementById('groups-container');
   if (groupsContainer) {
-    const exists = [...groupsContainer.querySelectorAll('.group-card')].some(c => c.dataset.name === groupName);
+    const exists = [...groupsContainer.querySelectorAll('.group-card:not([data-deleted="1"])')].some(c => c.dataset.name === groupName);
     if (!exists) {
       const card = document.createElement('div');
       card.className = 'group-card rounded-2xl bg-card p-4 shadow-card-sm tappable transition-transform flex flex-col gap-3';
@@ -2511,10 +2557,11 @@ function renderCreatedGroupDOM(groupObj) {
   // 3. Inject into Home tab Active Circles
   const activeCirclesSec = document.getElementById('home-active-circles');
   if (activeCirclesSec) {
-    const exists = [...activeCirclesSec.querySelectorAll('.home-circle-row')].some(r => r.dataset.groupKey === groupName);
+    const exists = [...activeCirclesSec.querySelectorAll('.home-circle-row:not([data-hidden="1"])')].some(r => r.dataset.groupKey === groupName);
     if (!exists) {
       const homeItem = document.createElement('div');
       homeItem.setAttribute('data-group-key', groupName);
+      homeItem.setAttribute('data-created-circle', '1');
       homeItem.className = 'home-circle-row flex items-center justify-between p-3.5 bg-card rounded-2xl border border-black/[0.04] shadow-card-sm tappable transition-transform';
       homeItem.innerHTML = `
         <div class="flex items-center gap-3 min-w-0">
@@ -3054,12 +3101,15 @@ function syncGlobalBalanceUIs() {
   const extraInrSpendPaise = PERSISTED.expenses
     .filter(e => (e.currency || 'INR') === 'INR')
     .reduce((s, e) => s + (e.totalPaise || 0), 0);
-  const expCount = Math.max(0, BASE_ACTIVITY_EXPENSES_COUNT - deletedSampleExpCount) + PERSISTED.expenses.length;
-  const stlCount = Math.max(0, BASE_ACTIVITY_SETTLEMENTS_COUNT - deletedSampleStlCount) + PERSISTED.settlements.length;
+  const baseExpCount = _cloudModeActive ? 0 : Math.max(0, BASE_ACTIVITY_EXPENSES_COUNT - deletedSampleExpCount);
+  const baseStlCount = _cloudModeActive ? 0 : Math.max(0, BASE_ACTIVITY_SETTLEMENTS_COUNT - deletedSampleStlCount);
+  const baseSpend = _cloudModeActive ? 0 : Math.max(0, BASE_ACTIVITY_SPEND_PAISE - deletedSampleExpSpend);
+  const expCount = baseExpCount + PERSISTED.expenses.length;
+  const stlCount = baseStlCount + PERSISTED.settlements.length;
   const allCount = expCount + stlCount;
 
   const actSpend = document.getElementById('act-sum-spend');
-  if (actSpend) actSpend.textContent = fmtPaise(Math.max(0, BASE_ACTIVITY_SPEND_PAISE - deletedSampleExpSpend) + extraInrSpendPaise);
+  if (actSpend) actSpend.textContent = fmtPaise(baseSpend + extraInrSpendPaise);
   const actNet = document.getElementById('act-sum-net');
   if (actNet) actNet.textContent = formattedNet;
   const actOwed = document.getElementById('act-sum-owed');
@@ -3409,7 +3459,157 @@ function clearPersistedState(reload = true) {
 }
 window.resetEqualifyDemo = clearPersistedState;
 
-// Internal bridge for Phase 3 modular UI screens (no duplicate ledger copies)
+function hydrateFromCloudRecords({ friends = [], groups = [], expenses = [], settlements = [], notifications = [] }) {
+  _cloudModeActive = true;
+
+  // Hide static demo DOM cards & remove previous dynamic DOM items cleanly without altering localStorage backup
+  document.querySelectorAll('#friends-list .friend-card[data-added-friend="1"]').forEach(c => c.remove());
+  document.querySelectorAll('#friends-list .friend-card').forEach(c => { c.dataset.deleted = '1'; c.style.display = 'none'; });
+  document.querySelectorAll('#groups-container .group-card[data-created-group="1"]').forEach(c => c.remove());
+  document.querySelectorAll('#groups-container .group-card').forEach(c => { c.dataset.deleted = '1'; c.style.display = 'none'; });
+  document.querySelectorAll('#home-active-circles .home-circle-row[data-created-circle="1"]').forEach(r => r.remove());
+  document.querySelectorAll('#home-active-circles .home-circle-row').forEach(r => { r.dataset.hidden = '1'; r.style.display = 'none'; });
+  document.querySelectorAll('#activity-feed .activity-group').forEach(g => g.remove());
+  document.querySelectorAll('#home-recent-activity > div:not(:first-child)').forEach(r => r.remove());
+
+  const aeGrpSel = document.getElementById('ae-group');
+  if (aeGrpSel) {
+    aeGrpSel.innerHTML = '<option value="No Group">No Group (1-on-1)</option>';
+  }
+
+  Object.keys(FRIEND_BALANCES).forEach(k => delete FRIEND_BALANCES[k]);
+  Object.keys(GROUP_MEMBERS).forEach(k => delete GROUP_MEMBERS[k]);
+  Object.keys(GROUP_BALANCES).forEach(k => delete GROUP_BALANCES[k]);
+  Object.keys(GROUP_LAST_NOTES).forEach(k => delete GROUP_LAST_NOTES[k]);
+  GROUP_MEMBERS['No Group'] = ['You'];
+
+  PERSISTED.addedFriends = [];
+  PERSISTED.createdGroups = [];
+  PERSISTED.expenses = [];
+  PERSISTED.settlements = [];
+  PERSISTED.notifications = [];
+
+  friends.forEach(f => {
+    const fRec = {
+      cloudId: f.id,
+      name: f.friend_name,
+      contact: f.contact || '',
+      colorPair: [f.color_bg || '#20B89A', f.color_fg || '#ffffff'],
+      createdAt: f.created_at,
+    };
+    AVATAR_COLORS[fRec.name] = fRec.colorPair;
+    FRIEND_BALANCES[fRec.name] = 0;
+    if (!GROUP_MEMBERS['No Group'].includes(fRec.name)) GROUP_MEMBERS['No Group'].push(fRec.name);
+    PERSISTED.addedFriends.push(fRec);
+    renderAddedFriendDOM(fRec);
+  });
+
+  groups.forEach(g => {
+    const memberNames = Array.isArray(g.group_members) && g.group_members.length > 0
+      ? g.group_members.map(m => m.member_name)
+      : ['You'];
+    const gRec = {
+      id: g.id,
+      cloudId: g.id,
+      name: g.name,
+      desc: g.description || '',
+      typeKey: g.type_key || 'trip',
+      members: memberNames,
+      balancePaise: 0,
+      createdAt: g.created_at,
+    };
+    GROUP_MEMBERS[gRec.name] = gRec.members.slice();
+    GROUP_BALANCES[gRec.name] = 0;
+    PERSISTED.createdGroups.push(gRec);
+    renderCreatedGroupDOM(gRec);
+  });
+
+  expenses.forEach(e => {
+    const splits = Array.isArray(e.expense_splits) ? e.expense_splits : [];
+    const expRec = {
+      id: e.client_tx_id || e.id,
+      cloudId: e.id,
+      cloudVersion: e.version || 1,
+      name: e.title,
+      group: e.group_name || 'No Group',
+      category: e.category || '📦 Misc',
+      paidBy: e.paid_by_name || 'You',
+      date: e.expense_date,
+      timeLabel: e.time_label || '',
+      note: e.notes || '',
+      currency: e.currency || 'INR',
+      totalPaise: Number(e.total_minor_units),
+      splitMode: e.split_mode || 'equally',
+      participants: splits.map(s => ({
+        name: s.participant_name,
+        checked: s.is_checked !== false,
+        shares: Number.isInteger(s.shares) ? s.shares : 1,
+        computedPaise: Number(s.computed_minor_units || 0),
+      })),
+      mySharePaise: Number(e.my_share_minor || 0),
+      othersOwedPaise: Number(e.others_owed_minor || 0),
+      createdAt: e.created_at,
+    };
+    PERSISTED.expenses.push(expRec);
+    applyExpenseBalanceDelta(expRec, +1);
+    if (expRec.group && expRec.group !== 'No Group' && expRec.currency === 'INR') {
+      GROUP_LAST_NOTES[expRec.group] = expRec.name;
+    }
+    renderExpenseDOM(expRec);
+  });
+
+  settlements.forEach(s => {
+    const stlRec = {
+      id: s.client_tx_id || s.id,
+      cloudId: s.id,
+      cloudVersion: s.version || 1,
+      friend: s.friend_name,
+      amountPaise: Number(s.amount_minor_units),
+      direction: s.direction,
+      method: s.method || 'upi',
+      methodLabel: s.method_label || 'UPI',
+      date: s.settlement_date,
+      timeLabel: s.time_label || '',
+      note: s.notes || '',
+      group: s.group_name || null,
+      currency: s.currency || 'INR',
+      createdAt: s.created_at,
+    };
+    PERSISTED.settlements.push(stlRec);
+    if ((stlRec.currency || 'INR') === 'INR') {
+      const iPaid = stlRec.direction === 'i_paid';
+      FRIEND_BALANCES[stlRec.friend] = (FRIEND_BALANCES[stlRec.friend] || 0) + (iPaid ? stlRec.amountPaise : -stlRec.amountPaise);
+      if (stlRec.group && GROUP_BALANCES[stlRec.group] !== undefined) {
+        GROUP_BALANCES[stlRec.group] += (iPaid ? stlRec.amountPaise : -stlRec.amountPaise);
+      }
+    }
+    renderSettlementDOM(stlRec);
+  });
+
+  notifications.forEach(n => {
+    PERSISTED.notifications.push({
+      id: n.client_notif_id || n.id,
+      category: n.category || 'reminders',
+      title: n.title,
+      body: n.body,
+      time: n.created_at ? n.created_at.slice(0, 10) : '',
+      actionType: n.action_type || 'none',
+      actionTarget: n.action_target || '',
+    });
+    if (n.is_read && !PERSISTED.readNotificationIds.includes(n.client_notif_id || n.id)) {
+      PERSISTED.readNotificationIds.push(n.client_notif_id || n.id);
+    }
+  });
+
+  recalculateGlobalTotals();
+  syncPayerDropdown();
+  syncAllFriendCardsUI();
+  syncAllGroupCardsUI();
+  syncGlobalBalanceUIs();
+  window._EQ_onReady?.();
+}
+
+// Internal bridge for Phase 3 & Phase 5 modular UI screens (no duplicate ledger copies)
 window._EQ = {
   SUPPORTED_CURRENCIES,
   DEFAULT_SETTINGS,
@@ -3447,6 +3647,8 @@ window._EQ = {
   setActivityDateRange,
   setActivitySort,
   setFriendSort,
+  hydrateFromCloudRecords,
+  isCloudMode: () => _cloudModeActive,
   getActivityDateFilter: () => _activityDateFilter,
   getActivitySort: () => _activitySort,
   getFriendSort: () => _friendSort,

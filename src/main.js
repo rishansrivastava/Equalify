@@ -19,5 +19,8 @@ import './app.js';
 // Phase 3 screens & complete workflows
 import './phase3.js';
 
+// Phase 5 Supabase OAuth, migration & cloud sync
+import './phase5-ui.js';
+
 // Capacitor native Android integration (StatusBar, Keyboard, hardware Back button)
 import './capacitor-bridge.js';

@@ -193,13 +193,13 @@ function syncNotificationBadge() {
 }
 
 function sendFriendNudge(friendName) {
-  const { FRIEND_BALANCES, PERSISTED, savePersistedState, fmtMoney } = eq();
+  const { FRIEND_BALANCES, PERSISTED, savePersistedState, fmtMoney, isCloudMode } = eq();
   const bal = FRIEND_BALANCES[friendName] || 0;
   const firstName = friendName.split(' ')[0];
   const msg = bal > 0
     ? `Reminder sent to ${firstName} for ${fmtMoney(bal, 'INR')}`
     : `Nudge recorded for ${firstName}`;
-  PERSISTED.notifications.unshift({
+  const notifObj = {
     id: 'nudge_' + Date.now(),
     category: 'reminders',
     title: `Reminder sent to ${friendName}`,
@@ -207,15 +207,17 @@ function sendFriendNudge(friendName) {
     time: 'Just now',
     actionType: 'friend',
     actionTarget: friendName,
-  });
+  };
+  PERSISTED.notifications.unshift(notifObj);
   if (PERSISTED.notifications.length > 25) PERSISTED.notifications.length = 25;
-  savePersistedState();
+  if (!isCloudMode?.()) savePersistedState();
+  window._EQ_enqueueCloud?.('INSERT_NOTIFICATION', notifObj.id, notifObj);
   syncNotificationBadge();
   window.showToast(msg);
 }
 
 function sendGroupReminders(groupName) {
-  const { GROUP_MEMBERS, FRIEND_BALANCES, PERSISTED, savePersistedState, canonicalGroupKey } = eq();
+  const { GROUP_MEMBERS, FRIEND_BALANCES, PERSISTED, savePersistedState, canonicalGroupKey, isCloudMode } = eq();
   const canon = canonicalGroupKey(groupName);
   const targets = groupName === 'all'
     ? Object.entries(FRIEND_BALANCES).filter(([, bal]) => bal > 0).map(([n]) => n)
@@ -225,7 +227,7 @@ function sendGroupReminders(groupName) {
     window.showToast('All members are settled — no reminders needed');
     return;
   }
-  PERSISTED.notifications.unshift({
+  const notifObj = {
     id: 'remgrp_' + Date.now(),
     category: 'reminders',
     title: groupName === 'all' ? `Batch reminder sent (${count} friends)` : `${canon} reminders sent`,
@@ -233,8 +235,10 @@ function sendGroupReminders(groupName) {
     time: 'Just now',
     actionType: groupName === 'all' ? 'none' : 'group',
     actionTarget: canon,
-  });
-  savePersistedState();
+  };
+  PERSISTED.notifications.unshift(notifObj);
+  if (!isCloudMode?.()) savePersistedState();
+  window._EQ_enqueueCloud?.('INSERT_NOTIFICATION', notifObj.id, notifObj);
   syncNotificationBadge();
   window.showToast(`Reminders sent to ${count} member${count !== 1 ? 's' : ''}!`);
 }
@@ -254,22 +258,24 @@ function setNotifFilter(filter) {
 }
 
 function markAllNotificationsRead() {
-  const { PERSISTED, savePersistedState } = eq();
+  const { PERSISTED, savePersistedState, isCloudMode } = eq();
   const items = getNotificationFeedItems();
   const set = new Set(PERSISTED.readNotificationIds || []);
   items.forEach(i => set.add(i.id));
   PERSISTED.readNotificationIds = [...set];
-  savePersistedState();
+  if (!isCloudMode?.()) savePersistedState();
+  window._EQ_enqueueCloud?.('MARK_NOTIFICATIONS_READ', 'notif_read_all', { ids: PERSISTED.readNotificationIds });
   syncNotificationBadge();
   renderNotifications();
   window.showToast('All notifications marked as read');
 }
 
 function openNotifTarget(id, actionType, target) {
-  const { PERSISTED, savePersistedState } = eq();
+  const { PERSISTED, savePersistedState, isCloudMode } = eq();
   if (!PERSISTED.readNotificationIds.includes(id)) {
     PERSISTED.readNotificationIds.push(id);
-    savePersistedState();
+    if (!isCloudMode?.()) savePersistedState();
+    window._EQ_enqueueCloud?.('MARK_NOTIFICATIONS_READ', 'notif_read_' + id, { ids: [id] });
     syncNotificationBadge();
   }
   closeNotifications();
@@ -1017,7 +1023,7 @@ function toggleProfileEdit() {
 }
 
 function saveProfileDetails() {
-  const { PERSISTED, savePersistedState } = eq();
+  const { PERSISTED, savePersistedState, isCloudMode } = eq();
   const name = document.getElementById('prof-name-inp')?.value.trim();
   const handle = document.getElementById('prof-handle-inp')?.value.trim();
   const upi = document.getElementById('prof-upi-inp')?.value.trim();
@@ -1032,16 +1038,18 @@ function saveProfileDetails() {
   if (phone) PERSISTED.settings.profilePhone = phone;
 
   uiState.profileEditing = false;
-  savePersistedState();
+  if (!isCloudMode?.()) savePersistedState();
+  window._EQ_enqueueCloud?.('UPDATE_PROFILE_SETTINGS', 'profile_settings', PERSISTED.settings);
   applyProfileToHeader();
   renderProfileSettings();
-  window.showToast('Profile updated locally');
+  window.showToast('Profile updated');
 }
 
 function updateSettingField(key, value) {
-  const { PERSISTED, savePersistedState } = eq();
+  const { PERSISTED, savePersistedState, isCloudMode } = eq();
   PERSISTED.settings[key] = value;
-  savePersistedState();
+  if (!isCloudMode?.()) savePersistedState();
+  window._EQ_enqueueCloud?.('UPDATE_PROFILE_SETTINGS', 'profile_settings', PERSISTED.settings);
   renderProfileSettings();
   if (key === 'defaultCurrency') window.showToast(`Default expense currency set to ${value}`);
 }
@@ -1255,12 +1263,15 @@ function renderProfileSettings() {
           </div>
         </section>
 
+        <!-- Cloud Sync & Google Account Section -->
+        ${typeof window.renderProfileCloudCardHTML === 'function' ? window.renderProfileCloudCardHTML() : ''}
+
         <button type="button" id="prof-reset-btn" onclick="confirmResetDemoData()"
           class="w-full py-3.5 rounded-2xl bg-error-container text-on-error-container text-xs font-extrabold flex items-center justify-center gap-2 active:scale-95 transition-transform">
           <span class="material-symbols-outlined text-[18px]">restart_alt</span>
           Reset Local Ledger to Demo Data
         </button>
-        <p class="text-center text-[11px] text-muted pb-2">Equalify Android v2.4 · Offline Local Ledger (v1 Schema)</p>
+        <p class="text-center text-[11px] text-muted pb-2">Equalify Android v2.5 · Supabase Cloud + Local v1</p>
       </div>
     </div>`;
 }
@@ -1322,7 +1333,7 @@ function toggleAllFaqs() {
 }
 
 function submitSupportTicket() {
-  const { PERSISTED, savePersistedState } = eq();
+  const { PERSISTED, savePersistedState, isCloudMode } = eq();
   const subj = document.getElementById('help-ticket-subject')?.value.trim();
   const msg = document.getElementById('help-ticket-msg')?.value.trim();
   if (!subj || !msg) {
@@ -1336,10 +1347,11 @@ function submitSupportTicket() {
     message: msg,
     createdAt: new Date().toISOString(),
   });
-  savePersistedState();
+  if (!isCloudMode?.()) savePersistedState();
+  window._EQ_enqueueCloud?.('UPDATE_PROFILE_SETTINGS', 'profile_settings', PERSISTED.settings);
   uiState.supportOpen = false;
   renderHelpSupport();
-  window.showToast('Support note saved locally');
+  window.showToast('Support note saved');
 }
 
 function filterHelpFaqsUI() {

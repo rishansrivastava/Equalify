@@ -21,11 +21,13 @@
   "dependencies": {
     "@capacitor/android": "^9.1.0",
     "@capacitor/app": "^9.0.2",
+    "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^9.1.0",
     "@capacitor/keyboard": "^9.0.0",
     "@capacitor/status-bar": "^9.0.2",
     "@fontsource/inter": "^5.3.1",
     "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "@supabase/supabase-js": "^2.120.0",
     "material-symbols": "^0.50.0"
   }
 }
